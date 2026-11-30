@@ -8,6 +8,13 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Bound distribution smoke subprocesses to 60 seconds for environment creation, 300 seconds for
+  installation, and 30 seconds per import or CLI invocation. Timeout and nonzero-exit errors name the
+  artifact and stage.
+
+- Keep distribution smoke provenance and JSON checks active under Python optimization and identify
+  the artifact and check or command in failure diagnostics.
+
 - Size composition baseline reads to the opened file, so small baselines avoid allocating a buffer
   sized to the 16 MiB ceiling. Files that grow or otherwise change during the read are still refused.
 
