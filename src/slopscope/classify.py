@@ -31,7 +31,7 @@ def is_test_path(
 
 
 def _is_test_path(parts: _PathParts, test_dirs: Iterable[_PathParts]) -> bool:
-    return _first_matching_subpath_span(parts, test_dirs) is not None or _is_test_filename(parts)
+    return _first_matching_test_dir_end(parts, test_dirs) is not None or _is_test_filename(parts)
 
 
 def _is_test_filename(parts: _PathParts) -> bool:
@@ -132,30 +132,29 @@ def _bucket_directory(
     if len(parts) <= 1:
         return "."
 
-    test_span = _first_matching_subpath_span(parts, test_dirs)
-    source_prefix = None if test_span is not None else _first_matching_prefix(parts, source_dirs)
-    return _bucket_for_matches(parts, test_span, source_prefix, nested_bucket_dirs)
+    test_end = _first_matching_test_dir_end(parts, test_dirs)
+    source_prefix = None if test_end is not None else _first_matching_prefix(parts, source_dirs)
+    return _bucket_for_matches(parts, test_end, source_prefix, nested_bucket_dirs)
 
 
 def _bucket_for_matches(
     parts: _PathParts,
-    test_span: tuple[int, int] | None,
+    test_end: int | None,
     source_prefix: _PathParts | None,
     nested_bucket_dirs: Iterable[_PathParts],
 ) -> str:
-    if test_span is not None:
-        start, end = test_span
-        return _bucket_from_match(parts, start=start, end=end)
+    if test_end is not None:
+        return _bucket_from_match(parts, end=test_end)
 
     if source_prefix is not None:
-        return _bucket_from_match(parts, start=0, end=len(source_prefix) - 1)
+        return _bucket_from_match(parts, end=len(source_prefix))
 
     if _matches_prefix(parts, _DOCS_PREFIX):
-        return _bucket_from_match(parts, start=0, end=len(_DOCS_PREFIX) - 1)
+        return _bucket_from_match(parts, end=len(_DOCS_PREFIX))
 
     nested_prefix = _first_matching_prefix(parts, nested_bucket_dirs)
     if nested_prefix is not None:
-        return _bucket_from_match(parts, start=0, end=len(nested_prefix) - 1)
+        return _bucket_from_match(parts, end=len(nested_prefix))
 
     return parts[0]
 
@@ -243,16 +242,16 @@ def build_file_aggregate_report(
     directory_totals: _FileTotals = {}
     for row in file_rows:
         parts = _path_parts(row.path)
-        test_span = _first_matching_subpath_span(parts, test_paths)
+        test_end = _first_matching_test_dir_end(parts, test_paths)
         source_prefix = (
-            None if test_span is not None else _first_matching_prefix(parts, source_prefixes)
+            None if test_end is not None else _first_matching_prefix(parts, source_prefixes)
         )
-        kind = _source_test_kind(test_span is not None or _is_test_filename(parts), source_prefix)
+        kind = _source_test_kind(test_end is not None or _is_test_filename(parts), source_prefix)
         area = _area_for_kind(parts, kind, area_prefixes)
         bucket = (
             "."
             if len(parts) <= 1
-            else _bucket_for_matches(parts, test_span, source_prefix, nested_prefixes)
+            else _bucket_for_matches(parts, test_end, source_prefix, nested_prefixes)
         )
         if kind != "other":
             _add_file_total(source_test_totals, kind, row.code)
@@ -330,27 +329,29 @@ def _first_matching_prefix(
     return None
 
 
-def _first_matching_subpath_span(
+def _first_matching_test_dir_end(
     parts: _PathParts,
-    paths: Iterable[_PathParts],
-) -> tuple[int, int] | None:
-    for path_parts in paths:
-        if not path_parts or len(path_parts) > len(parts):
+    test_dirs: Iterable[_PathParts],
+) -> int | None:
+    """Return the exclusive end index of the first matching test directory."""
+
+    directory_count = len(parts) - 1
+    for test_dir in test_dirs:
+        length = len(test_dir)
+        if not length:
             continue
 
-        for index in range(len(parts) - len(path_parts) + 1):
-            if parts[index : index + len(path_parts)] == path_parts:
-                return index, index + len(path_parts) - 1
+        for end in range(length, directory_count + 1):
+            if parts[end - length : end] == test_dir:
+                return end
 
     return None
 
 
-def _bucket_from_match(parts: _PathParts, *, start: int, end: int) -> str:
-    bucket_parts = parts[start : end + 1]
-    next_index = end + 1
-    if next_index < len(parts) - 1:
-        bucket_parts = parts[start : next_index + 1]
-    return "/".join(bucket_parts)
+def _bucket_from_match(parts: _PathParts, *, end: int) -> str:
+    if end < len(parts) - 1:
+        end += 1
+    return "/".join(parts[:end])
 
 
 def _aggregate_sort_key(row: AreaRow | DirectoryRow) -> tuple[int, int, str]:

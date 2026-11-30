@@ -59,12 +59,16 @@ Supported top-level fields in this phase:
 - `exclude_dirs`: array of directory names or relative path prefixes to exclude
 - `include_globs`: array of relative path globs for file selection in both engines
 - `source_dirs`: array of source directory paths
-- `test_dirs`: array of test directory paths
+- `test_dirs`: array of test directory paths matched against parent directory components. Test filename patterns
+  such as `test_*.py` still apply independently.
 - `areas`: array of named area directory paths
 - `nested_bucket_dirs`: array of directory paths whose next child should become a bucket
 
 If both `include_languages` and `exclude_languages` are configured, a language may not appear in both lists.
 `include_languages` limits rows first, then `exclude_languages` removes rows from the remaining set.
+
+Directory reports keep the repository-relative prefix of each matched test directory and include its next
+subdirectory when present. For example, `packages/app/tests/unit` and `packages/lib/tests/unit` have separate totals.
 
 ## Multi-Project Workspace
 

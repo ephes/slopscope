@@ -212,7 +212,8 @@ Each report should identify the selected engine unless `--total-only` is used.
 
 Default path rules:
 
-- `tests` area when any path segment is `tests`, or filename matches `test_*`, `*_test.py`, `.test.`, or `.spec.`
+- `tests` area when any parent directory segment is `tests`, or the filename matches `test_*`, `*_test.py`,
+  `.test.`, or `.spec.`
 - `src` area for configured source directories, defaulting to `src`
 - `docs` area for `docs`
 - configured named areas such as `scripts`, `examples`, and `specs`
@@ -222,6 +223,7 @@ Default directory buckets:
 
 - `src/<next-part>` for source trees
 - `tests` or `tests/<next-part>` for test trees
+- repository-relative labels for nested test trees, such as `packages/app/tests/unit`
 - `docs` or `docs/<next-part>` when useful
 - configured nested buckets such as `shells/<next-part>`
 - top-level directory fallback
