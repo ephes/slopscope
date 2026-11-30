@@ -85,6 +85,39 @@ def test_identical_blocks_are_found_once_with_every_occurrence(tmp_path: Path) -
     assert report.total.counts.duplicated_lines == 24
 
 
+@pytest.mark.parametrize("lines", [8, 128])
+def test_duplicate_continuations_reuse_block_intervals(
+    monkeypatch: pytest.MonkeyPatch, lines: int
+) -> None:
+    source = "".join(f"v{index} = {index}\n" for index in range(lines))
+    copy = segments(source, {})
+    files = [copy] * 3
+    merge = composition_duplication._merge
+
+    def merge_block_only(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        assert spans == [(1, lines)]
+        return merge(spans)
+
+    monkeypatch.setattr(composition_duplication, "_merge", merge_block_only)
+    # One block, one occurrence and interval per file, and one membership per later anchor.
+    output_budget = 1 + len(files) * (2 + lines - 2)
+    monkeypatch.setattr(composition_duplication, "MAX_DUPLICATE_OUTPUT_ITEMS", output_budget)
+    result = composition_duplication.find_duplicates(files, min_tokens=6)
+
+    assert result.intervals == {index: [(1, lines)] for index in range(len(files))}
+    assert result.blocks == (
+        composition_duplication.Block(
+            tokens=3 * lines,
+            occurrences=tuple(
+                composition_duplication.Occurrence(index, 1, lines) for index in range(len(files))
+            ),
+        ),
+    )
+    monkeypatch.setattr(composition_duplication, "MAX_DUPLICATE_OUTPUT_ITEMS", output_budget - 1)
+    with pytest.raises(composition_duplication.BudgetExceeded, match="duplicate output limit"):
+        composition_duplication.find_duplicates(files, min_tokens=6)
+
+
 def test_formatting_and_comments_do_not_hide_duplicates(tmp_path: Path) -> None:
     write(tmp_path, "src/a.py", BLOCK)
     reformatted = BLOCK.replace(

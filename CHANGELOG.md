@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Reuse duplicate block intervals for verified windows they cover, reducing composition
+  duplicate-analysis metadata usage while preserving blocks and duplicated line counts.
+
 - Reject rooted cloc file reports when any observed parent changes destination during parsing,
   including parents seen in only one row.
 

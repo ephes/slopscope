@@ -368,7 +368,9 @@ subgroup extension, and coverage scans share the work allowance across all group
 
 Continuation checks intersect one anchor's coverage at a time, retaining only common block
 IDs and stopping when none remain. A shared block suppresses the continuation only when
-the group covers all of that block's distinct copies.
+the group covers all of that block's distinct copies. Suppressed continuations reuse the
+existing block's line coverage. New blocks supply their own intervals, and verified groups
+without a block retain their window intervals for line counts.
 
 Each attempt to extend a match by one token charges the full group size. The list of copies
 compared against the reference is built once per group. Entries are charged before retention,
