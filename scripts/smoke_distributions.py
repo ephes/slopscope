@@ -45,6 +45,10 @@ def run_stage(
         )
     except subprocess.TimeoutExpired:
         raise SystemExit(f"{artifact.name}: {stage} timed out after {timeout:g}s") from None
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.decode(errors="replace").strip() if error.stderr else ""
+        message = f"{artifact.name}: {stage} failed with exit code {error.returncode}"
+        raise SystemExit(f"{message}: {detail}" if detail else message) from None
 
 
 def smoke(artifact: Path) -> None:

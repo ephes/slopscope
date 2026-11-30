@@ -31,6 +31,8 @@ def fake_run(command, **kwargs):
                 **kwargs,
             )
         return subprocess.CompletedProcess(command, 0)
+    if scenario == "failed-command":
+        return run([sys.executable, "-c", "import sys; sys.exit('boom')"], **kwargs)
     if scenario == "stalled-command":
         rows = [
             {"language": language, "files": 1, "blank": 0, "comment": 0, "code": 2}
@@ -65,6 +67,12 @@ def test_optimized_smoke_rejects_bad_results(
 
 def test_smoke_times_out_stalled_command(tmp_path: Path) -> None:
     assert_smoke_failure(tmp_path, "stalled-command", "slopscope JSON report timed out")
+
+
+def test_smoke_names_artifact_and_stage_of_failed_command(tmp_path: Path) -> None:
+    assert_smoke_failure(
+        tmp_path, "failed-command", "slopscope JSON report failed with exit code 1: boom"
+    )
 
 
 def assert_smoke_failure(tmp_path: Path, scenario: str, diagnostic: str) -> None:
