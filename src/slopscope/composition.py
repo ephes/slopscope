@@ -19,6 +19,7 @@ import tokenize
 import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from heapq import nsmallest
 from pathlib import Path
 
 from slopscope import _source, classify, composition_duplication, composition_semantics, fallback
@@ -443,7 +444,7 @@ def build_composition_report(
         del analysis
 
     try:
-        duplicates = _apply_duplication(duplication_inputs, file_rows, min_duplicate_tokens)
+        duplicates = _apply_duplication(duplication_inputs, file_rows, min_duplicate_tokens, limit)
     except composition_duplication.BudgetExceeded as exc:
         raise fallback.CountingError(f"incomplete analysis: whole-composition {exc}") from exc
     except (RecursionError, MemoryError):
@@ -493,7 +494,7 @@ def build_composition_report(
         largest_functions=tuple(
             sorted(functions, key=lambda row: (-row.lines, row.path, row.line, row.name))[:limit]
         ),
-        duplicates=tuple(duplicates[:limit]),
+        duplicates=tuple(duplicates),
         failures=tuple(failures),
     )
 
@@ -502,8 +503,9 @@ def _apply_duplication(
     inputs: Sequence[_DuplicationInput],
     file_rows: list[CompositionFileRow],
     min_duplicate_tokens: int,
+    limit: int,
 ) -> list[CompositionDuplicateBlock]:
-    """Set each file row's duplicated code lines and return the sorted duplicate blocks."""
+    """Set each file row's duplicated code lines and assemble the top-ranked blocks."""
 
     duplication = composition_duplication.find_duplicates(
         [item.segments for item in inputs], min_tokens=min_duplicate_tokens
@@ -517,31 +519,34 @@ def _apply_duplication(
         file_rows[index] = dataclasses.replace(
             row, counts=dataclasses.replace(row.counts, duplicated_lines=duplicated)
         )
-    duplicates = sorted(
-        (
-            CompositionDuplicateBlock(
-                tokens=block.tokens,
-                occurrences=tuple(
-                    CompositionDuplicateOccurrence(
-                        path=file_rows[occurrence.file].path,
-                        start_line=occurrence.start_line,
-                        end_line=occurrence.end_line,
-                        kind=file_rows[occurrence.file].kind,
-                    )
-                    for occurrence in block.occurrences
-                ),
-            )
-            for block in duplication.blocks
-        ),
-        key=lambda block: (
-            -block.lines,
+
+    def rank(block: composition_duplication.Block) -> tuple[int, int, int, str, int]:
+        first = block.occurrences[0]
+        return (
+            -max(copy.end_line - copy.start_line + 1 for copy in block.occurrences),
             -len(block.occurrences),
             -block.tokens,
-            block.occurrences[0].path,
-            block.occurrences[0].start_line,
-        ),
-    )
-    return duplicates
+            file_rows[first.file].path,
+            first.start_line,
+        )
+
+    # Preserve slice semantics for direct callers that pass a negative limit.
+    count = limit if limit >= 0 else max(0, len(duplication.blocks) + limit)
+    return [
+        CompositionDuplicateBlock(
+            tokens=block.tokens,
+            occurrences=tuple(
+                CompositionDuplicateOccurrence(
+                    path=file_rows[occurrence.file].path,
+                    start_line=occurrence.start_line,
+                    end_line=occurrence.end_line,
+                    kind=file_rows[occurrence.file].kind,
+                )
+                for occurrence in block.occurrences
+            ),
+        )
+        for block in nsmallest(count, duplication.blocks, key=rank)
+    ]
 
 
 def _aggregate(name: str, rows: Sequence[CompositionFileRow]) -> CompositionAggregate:

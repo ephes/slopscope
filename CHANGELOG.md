@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Select the highest-ranked composition duplicates before building their location rows,
+  preserving report ordering and full duplicated line totals.
+
 - Reuse duplicate block intervals for verified windows they cover, reducing composition
   duplicate-analysis metadata usage while preserving blocks and duplicated line counts.
 

@@ -13,7 +13,11 @@ from typing import Any
 import pytest
 
 from slopscope import composition, composition_duplication, fallback
-from slopscope.report import CompositionDuplicateBlock, CompositionFileRow
+from slopscope.report import (
+    CompositionDuplicateBlock,
+    CompositionDuplicateOccurrence,
+    CompositionFileRow,
+)
 
 EXCLUDES = tuple(sorted(fallback.DEFAULT_EXCLUDED_PATH_SEGMENTS))
 
@@ -137,6 +141,71 @@ def test_formatting_and_comments_do_not_hide_duplicates(tmp_path: Path) -> None:
     assert rows == {"src/a.py": 8, "src/b.py": 11}
 
 
+def test_composition_materializes_only_the_top_ranked_duplicate_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = ("src/a.py", "tests/test_b.py", "tools/c.py")
+    kinds = ("source", "tests", "other")
+    for path, line_count in zip(paths, (2010, 2010, 5), strict=True):
+        write(tmp_path, path, "x = 1\n" * line_count)
+
+    block, copy = composition_duplication.Block, composition_duplication.Occurrence
+    filler = tuple(block(1, (copy(0, n, n), copy(1, n, n))) for n in range(11, 2011))
+    longest = block(10, (copy(0, 6, 10), copy(1, 1, 10)))
+    most_copies = block(10, (copy(0, 1, 5), copy(1, 1, 5), copy(2, 1, 5)))
+    most_tokens = block(40, (copy(0, 1, 5), copy(1, 1, 5)))
+    first_tie = block(30, (copy(0, 1, 5), copy(1, 2, 6)))
+    second_tie = block(30, (copy(0, 1, 5), copy(1, 1, 5)))
+    later_line = block(30, (copy(0, 2, 6), copy(1, 1, 5)))
+    later_path = block(30, (copy(1, 1, 5), copy(2, 1, 5)))
+    detection = composition_duplication.DuplicationResult(
+        intervals={0: [(1, 2010)], 1: [(1, 2010)], 2: [(1, 5)]},
+        blocks=(
+            *filler,
+            later_path,
+            later_line,
+            first_tie,
+            second_tie,
+            most_tokens,
+            most_copies,
+            longest,
+        ),
+    )
+    monkeypatch.setattr(composition_duplication, "find_duplicates", lambda *a, **kw: detection)
+
+    blocks_created = occurrences_created = 0
+
+    def record_block(*args: Any, **kwargs: Any) -> CompositionDuplicateBlock:
+        nonlocal blocks_created
+        blocks_created += 1
+        return CompositionDuplicateBlock(*args, **kwargs)
+
+    def record_occurrence(*args: Any, **kwargs: Any) -> CompositionDuplicateOccurrence:
+        nonlocal occurrences_created
+        occurrences_created += 1
+        return CompositionDuplicateOccurrence(*args, **kwargs)
+
+    monkeypatch.setattr(composition, "CompositionDuplicateBlock", record_block)
+    monkeypatch.setattr(composition, "CompositionDuplicateOccurrence", record_occurrence)
+    report = composition.build_composition_report(tmp_path, excluded_paths=EXCLUDES, limit=5)
+
+    assert report.duplicates == tuple(
+        CompositionDuplicateBlock(
+            item.tokens,
+            tuple(
+                CompositionDuplicateOccurrence(
+                    paths[o.file], o.start_line, o.end_line, kinds[o.file]
+                )
+                for o in item.occurrences
+            ),
+        )
+        for item in (longest, most_copies, most_tokens, first_tie, second_tie)
+    )
+    assert [row.counts.duplicated_lines for row in report.files] == [2010, 2010, 5]
+    assert report.total.counts.duplicated_lines == 4025
+    assert (blocks_created, occurrences_created) == (5, 11)
+
+
 def test_composition_retains_only_compact_duplicate_line_eligibility(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -161,6 +230,7 @@ def test_composition_retains_only_compact_duplicate_line_eligibility(
         inputs: Sequence[composition._DuplicationInput],
         rows: list[CompositionFileRow],
         min_tokens: int,
+        limit: int,
     ) -> list[CompositionDuplicateBlock]:
         assert len(analyses) == len(paths)
         gc.collect()
@@ -169,7 +239,7 @@ def test_composition_retains_only_compact_duplicate_line_eligibility(
             mask = item.eligible_lines
             assert isinstance(mask, bytes)
             assert len(mask) == row.counts.physical
-        return apply_duplication(inputs, rows, min_tokens)
+        return apply_duplication(inputs, rows, min_tokens, limit)
 
     monkeypatch.setattr(composition, "analyze_file", record_analysis)
     monkeypatch.setattr(composition, "_apply_duplication", measure_duplication)

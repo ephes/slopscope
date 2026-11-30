@@ -353,7 +353,9 @@ physical line for duplicate counting. The byte records whether the line contribu
 `duplicated_lines`.
 
 Largest duplicate blocks are ranked by the physical lines spanned by their longest copy, then by number of copies and
-tokens, and list up to five locations each.
+tokens (all descending), then by the first copy's path and start line (ascending). The report builds location rows only
+for blocks selected by `--limit`. Duplicated line counts still include coverage from every detected match.
+Human-readable output lists up to five locations per block.
 
 Direct callers of `slopscope.composition_duplication.find_duplicates` can set `min_tokens` as low as 1.
 Zero, negative values, booleans, and other non-integer inputs raise `ValueError` before anchor indexing.
