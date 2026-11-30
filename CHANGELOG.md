@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Reject rooted cloc file reports when any observed parent changes destination during parsing,
+  including parents seen in only one row.
+
 - Preserve valid cloc CSV and the process exit status when stderr contains undecodable bytes.
   Diagnostics use replacement characters and stdout decoding remains strict.
 

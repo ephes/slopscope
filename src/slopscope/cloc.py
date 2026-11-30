@@ -141,7 +141,6 @@ def parse_file_summary_csv(output: str, *, root: Path | None = None) -> list[Fil
     rows: list[FileRow] = []
     seen: set[str] = set()
     resolved_parents: dict[str, Path] = {}
-    reused_parents: set[str] = set()
     resolved_root = root.resolve() if root is not None else None
     for index, row in enumerate(_csv_rows(output), start=2):
         try:
@@ -162,8 +161,6 @@ def parse_file_summary_csv(output: str, *, root: Path | None = None) -> list[Fil
                     if resolved_parent is None:
                         resolved_parent = parent.resolve()
                         resolved_parents[parent_key] = resolved_parent
-                    else:
-                        reused_parents.add(parent_key)
                     identity = (resolved_parent / candidate.name).relative_to(resolved_root)
                 else:
                     identity = Path(os.path.normpath(parsed.path))
@@ -183,13 +180,13 @@ def parse_file_summary_csv(output: str, *, root: Path | None = None) -> list[Fil
         if parsed is not None:
             rows.append(parsed)
 
-    # Detect changed symlink destinations before publishing cached identities.
-    for parent_key in reused_parents:
+    # Recheck each observed parent before publishing normalized identities.
+    for parent_key, resolved_parent in resolved_parents.items():
         try:
             current_parent = Path(parent_key).resolve()
         except (ValueError, OSError, RuntimeError) as exc:
             raise ClocParseError("invalid cloc CSV: could not recheck file parent") from exc
-        if str(current_parent) != str(resolved_parents[parent_key]):
+        if str(current_parent) != str(resolved_parent):
             raise ClocParseError("invalid cloc CSV: file parent changed during parsing")
     return rows
 
