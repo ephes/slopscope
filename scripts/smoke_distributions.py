@@ -7,7 +7,12 @@ import os
 import subprocess
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
+
+VENV_TIMEOUT = 60
+INSTALL_TIMEOUT = 300
+COMMAND_TIMEOUT = 30
 
 CHECK_ISOLATED_IMPORT = """
 import importlib.util
@@ -24,48 +29,72 @@ if importlib.util.find_spec("rich") is not None:
 """
 
 
+def run_stage(
+    command: list[str],
+    *,
+    artifact: Path,
+    stage: str,
+    cwd: Path,
+    timeout: float,
+    env: dict[str, str] | None = None,
+    capture_output: bool = False,
+) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run(
+            command, cwd=cwd, env=env, check=True, timeout=timeout, capture_output=capture_output
+        )
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{artifact.name}: {stage} timed out after {timeout:g}s") from None
+
+
 def smoke(artifact: Path) -> None:
     artifact = artifact.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="slopscope-package-") as temporary:
         root = Path(temporary)
         environment = root / "venv"
-        subprocess.run(
-            ["uv", "venv", "--python", sys.executable, str(environment)], cwd=root, check=True
+        run = partial(run_stage, artifact=artifact, cwd=root)
+        run(
+            ["uv", "venv", "--python", sys.executable, str(environment)],
+            stage="virtual environment creation",
+            timeout=VENV_TIMEOUT,
         )
         scripts = environment / ("Scripts" if os.name == "nt" else "bin")
         python = scripts / ("python.exe" if os.name == "nt" else "python")
         env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
-        subprocess.run(
+        run(
             ["uv", "pip", "install", "--python", str(python), "--no-deps", str(artifact)],
-            cwd=root,
+            stage="artifact installation",
+            timeout=INSTALL_TIMEOUT,
             env=env,
-            check=True,
         )
-        subprocess.run(
+        run(
             [str(python), "-I", "-c", CHECK_ISOLATED_IMPORT, artifact.name],
-            cwd=root,
+            stage="isolated import",
+            timeout=COMMAND_TIMEOUT,
             env=env,
-            check=True,
         )
         fixture = root / "fixture"
         fixture.mkdir()
         (fixture / "example.py").write_text("answer = 42\nprint(answer)\n", encoding="utf-8")
         for name in ("slopscope", "count-lines-of-code"):
             command = scripts / (f"{name}.exe" if os.name == "nt" else name)
-            subprocess.run(
-                [str(command), "--help"], cwd=root, env=env, check=True, capture_output=True
-            )
-            result = subprocess.run(
-                [str(command), "--engine", "python", "--format", "json", str(fixture)],
-                cwd=root,
+            run(
+                [str(command), "--help"],
+                stage=f"{name} --help",
+                timeout=COMMAND_TIMEOUT,
                 env=env,
-                check=True,
                 capture_output=True,
-                text=True,
+            )
+            result = run(
+                [str(command), "--engine", "python", "--format", "json", str(fixture)],
+                stage=f"{name} JSON report",
+                timeout=COMMAND_TIMEOUT,
+                env=env,
+                capture_output=True,
             )
             try:
                 report = json.loads(result.stdout)
-            except json.JSONDecodeError as error:
+            except (json.JSONDecodeError, UnicodeDecodeError) as error:
                 raise SystemExit(
                     f"{artifact.name}: {name} JSON report is invalid: {error}"
                 ) from None

@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Bound distribution smoke subprocesses to 60 seconds for environment creation, 300 seconds for
+  installation, and 30 seconds per import or CLI invocation. Timeout errors name the artifact and stage.
+
 - Keep distribution smoke provenance and JSON checks active under Python optimization and identify
   the artifact and check or command in failure diagnostics.
 

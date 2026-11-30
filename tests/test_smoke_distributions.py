@@ -6,6 +6,7 @@ import pytest
 
 SMOKE_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "smoke_distributions.py"
 FAKE_INSTALL = r"""
+import json
 import runpy
 import subprocess
 import sys
@@ -30,6 +31,17 @@ def fake_run(command, **kwargs):
                 **kwargs,
             )
         return subprocess.CompletedProcess(command, 0)
+    if scenario == "stalled-command":
+        rows = [
+            {"language": language, "files": 1, "blank": 0, "comment": 0, "code": 2}
+            for language in ("Python", "SUM")
+        ]
+        report = json.dumps({"engine": "python", "language_rows": rows})
+        # Exercise the real subprocess timeout with a shorter deadline.
+        if kwargs.get("timeout") is not None:
+            kwargs["timeout"] = min(kwargs["timeout"], 0.25)
+        stalled_report = f"import time; time.sleep(1); print({report!r})"
+        return run([sys.executable, "-c", stalled_report], **kwargs)
     return run([sys.executable, "-c", "print('{\"engine\": \"wrong\"}')"], **kwargs)
 
 sys.argv = [script, artifact]
@@ -48,6 +60,14 @@ with patch("subprocess.run", fake_run):
 def test_optimized_smoke_rejects_bad_results(
     tmp_path: Path, scenario: str, diagnostic: str
 ) -> None:
+    assert_smoke_failure(tmp_path, scenario, diagnostic)
+
+
+def test_smoke_times_out_stalled_command(tmp_path: Path) -> None:
+    assert_smoke_failure(tmp_path, "stalled-command", "slopscope JSON report timed out")
+
+
+def assert_smoke_failure(tmp_path: Path, scenario: str, diagnostic: str) -> None:
     artifact = tmp_path / "slopscope-test.whl"
     artifact.touch()
     result = subprocess.run(

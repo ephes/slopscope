@@ -569,6 +569,9 @@ locked dependencies on Python 3.11 and 3.13. The workflow also builds the wheel 
 runs both published commands from a temporary directory against a synthetic Python fixture. It checks help
 and Python-engine JSON counts without importing the checkout. The provenance and JSON checks also
 run with Python optimization enabled, and a failed check names the artifact and check or command.
+For each artifact, the smoke script allows up to 60 seconds to create the virtual environment,
+300 seconds to install the distribution, and 30 seconds for each isolated import, help, or report
+invocation. A timeout identifies the artifact and stage and fails the smoke run.
 The workflow has read-only repository permissions and uses no secrets.
 
 Build the local package without publishing:
