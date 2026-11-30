@@ -193,6 +193,9 @@ def test_rooted_file_csv_resolves_distinct_parents(
     link = root / "linked"
     link.symlink_to(parent, target_is_directory=True)
 
+    single_parent = root / "docs"
+    single_parent.mkdir()
+
     resolve = Path.resolve
     resolutions: Counter[Path] = Counter()
 
@@ -202,11 +205,16 @@ def test_rooted_file_csv_resolves_distinct_parents(
 
     monkeypatch.setattr(Path, "resolve", count_resolve)
     siblings = [f"src/pkg/{index}.py" for index in range(1000)]
-    report = csv_files([*siblings, str(link / "first.py"), "linked/second.py"])
+    report = csv_files([*siblings, str(link / "first.py"), "linked/second.py", "docs/only.md"])
     rows = cloc.parse_file_summary_csv(report, root=root)
 
-    assert [row.path for row in rows] == [*siblings, "src/pkg/first.py", "src/pkg/second.py"]
-    assert resolutions == {root: 1, parent: 2, link: 2}
+    assert [row.path for row in rows] == [
+        *siblings,
+        "src/pkg/first.py",
+        "src/pkg/second.py",
+        "docs/only.md",
+    ]
+    assert resolutions == {root: 1, parent: 2, link: 2, single_parent: 2}
 
 
 def test_rooted_file_csv_preserves_link_admission_across_parses(tmp_path: Path) -> None:
@@ -230,8 +238,9 @@ def test_rooted_file_csv_preserves_link_admission_across_parses(tmp_path: Path) 
         cloc.parse_file_summary_csv(report, root=root)
 
 
-def test_rooted_file_csv_refuses_retargeted_cached_parent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("row_count", [1, 2])
+def test_rooted_file_csv_refuses_retargeted_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, row_count: int
 ) -> None:
     root = tmp_path / "project"
     parent = root / "src"
@@ -240,13 +249,14 @@ def test_rooted_file_csv_refuses_retargeted_cached_parent(
     link.symlink_to(parent, target_is_directory=True)
     csv_rows = cloc._csv_rows
 
-    def retarget_between_rows(output: str) -> Iterator[dict[str, str | None]]:
+    def retarget_after_first_row(output: str) -> Iterator[dict[str, str | None]]:
         rows = csv_rows(output)
         yield next(rows)
         link.unlink()
         link.symlink_to(tmp_path, target_is_directory=True)
         yield from rows
 
-    monkeypatch.setattr(cloc, "_csv_rows", retarget_between_rows)
-    with pytest.raises(cloc.ClocParseError, match="invalid cloc CSV"):
-        cloc.parse_file_summary_csv(csv_files(["linked/first.py", "linked/second.py"]), root=root)
+    monkeypatch.setattr(cloc, "_csv_rows", retarget_after_first_row)
+    filenames = [f"linked/{index}.py" for index in range(row_count)]
+    with pytest.raises(cloc.ClocParseError, match="file parent changed during parsing"):
+        cloc.parse_file_summary_csv(csv_files(filenames), root=root)

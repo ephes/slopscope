@@ -74,14 +74,13 @@ def test_churn_pins_verified_commit(
     assert result.ref == "trunk"
 
 
-@pytest.mark.parametrize("channel", ["stdout", "stderr"])
 @pytest.mark.parametrize("payload", [b"\xff", "Python,caf\u00e9.py,0,0,1\n".encode()])
 @pytest.mark.parametrize("profile", [False, True])
 def test_cloc_decode_failure_is_controlled(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, channel: str, payload: bytes, profile: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: bytes, profile: bool
 ) -> None:
     popen = subprocess.Popen
-    code = f"import sys; sys.{channel}.buffer.write({payload!r})"
+    code = f"import sys; sys.stdout.buffer.write({payload!r})"
     monkeypatch.setattr(
         subprocess, "Popen", lambda args, **kw: popen([sys.executable, "-c", code], **kw)
     )

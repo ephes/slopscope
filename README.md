@@ -90,9 +90,10 @@ returns exit code 2 with a diagnostic and no report; auto mode does not fall bac
 This applies to language summaries, file summaries, and cloc-backed profiles, including slow large repositories.
 Use `--engine python` for physical-line counts if cloc takes too long.
 
-Cloc output and filenames must decode strictly using the process locale encoding. Invalid bytes in
-either stdout or stderr return exit code 2 with a bounded diagnostic and no report; filenames are
-never replacement-decoded. Use a matching UTF-8 locale for UTF-8 filenames.
+Cloc stdout (including CSV filenames) must decode strictly using the process locale encoding.
+Invalid stdout bytes return exit code 2 with a bounded diagnostic and no report. Stderr diagnostics
+use the same encoding with replacement for undecodable bytes and preserve the cloc exit status
+when stdout decodes successfully. Use a matching UTF-8 locale for UTF-8 filenames.
 
 Cloc CSV parsing preserves embedded LF, CR, and CRLF sequences, commas, tabs, and boundary whitespace
 in quoted filenames. Stderr diagnostics normalize line endings to LF.
@@ -107,8 +108,8 @@ and paths outside the selected root (including `..` components and linked parent
 leave it) refuse the whole report, including profiles. Only parent directories are resolved: a file
 symlink is counted under its own path, as cloc counts it, even when its target lies outside the root. No conflicting counters are merged or silently omitted.
 Within one rooted file report, rows with the same parent path spelling share its resolution.
-Before returning rows, the parser resolves each reused parent again and rejects the report if
-the destination has changed or the recheck fails.
+Before returning rows, the parser resolves each distinct parent path spelling once more, including
+parents with a single row. It rejects the report if a destination has changed or a recheck fails.
 CSV parsing streams records under a fixed 100,000-data-record ceiling (including `SUM`, excluding
 the header), independently of the capture-byte ceiling. The first excess record refuses the whole
 report before domain conversion; exact-limit input remains supported. This applies to both parser
