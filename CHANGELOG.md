@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Match configured test directories against parent directories so files named `tests` can count as source.
+- Keep repository-relative prefixes in nested test directory buckets so packages have separate totals.
+
 - Select the highest-ranked composition duplicates before building their location rows,
   preserving report ordering and full duplicated line totals.
 

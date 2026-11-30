@@ -26,6 +26,27 @@ def test_is_test_path_detects_filename_patterns() -> None:
     assert classify.is_test_path("frontend/widget.spec.ts")
 
 
+@pytest.mark.parametrize(
+    ("test_dirs", "source_path", "test_path"),
+    [
+        (("tests",), "src/tests", "src/package/tests/test_tool.py"),
+        (("checks/unit",), "src/checks/unit", "src/package/checks/unit/helper.py"),
+    ],
+)
+def test_test_directory_rules_match_only_parent_components(
+    test_dirs: tuple[str, ...], source_path: str, test_path: str
+) -> None:
+    rows = [row(source_path, 10), row(test_path, 3)]
+    expected = SourceTestSummary(source_files=1, source_code=10, test_files=1, test_code=3)
+
+    assert not classify.is_test_path(source_path, test_dirs=test_dirs)
+    assert classify.is_test_path(test_path, test_dirs=test_dirs)
+    assert classify.classify_source_test(source_path, test_dirs=test_dirs) == "source"
+    assert classify.classify_source_test(test_path, test_dirs=test_dirs) == "tests"
+    assert classify.aggregate_source_tests(rows, test_dirs=test_dirs) == expected
+    assert classify.build_file_aggregate_report(rows, test_dirs=test_dirs).source_tests == expected
+
+
 def test_classify_source_test_uses_source_dirs_and_tests() -> None:
     assert classify.classify_source_test("src/slopscope/cli.py") == "source"
     assert classify.classify_source_test("tests/test_cli.py") == "tests"
@@ -52,8 +73,11 @@ def test_bucket_directory_defaults() -> None:
     assert classify.bucket_directory("src/slopscope/cli.py") == "src/slopscope"
     assert classify.bucket_directory("tests/test_cli.py") == "tests"
     assert classify.bucket_directory("tests/unit/test_cli.py") == "tests/unit"
-    assert classify.bucket_directory("src/package/tests/test_model.py") == "tests"
-    assert classify.bucket_directory("src/package/tests/unit/test_model.py") == "tests/unit"
+    assert classify.bucket_directory("src/package/tests/test_model.py") == "src/package/tests"
+    assert (
+        classify.bucket_directory("src/package/tests/unit/test_model.py")
+        == "src/package/tests/unit"
+    )
     assert classify.bucket_directory("docs/index.md") == "docs"
     assert classify.bucket_directory("docs/api/index.md") == "docs/api"
     assert classify.bucket_directory("packages/app/main.py") == "packages"
@@ -134,6 +158,23 @@ def test_aggregate_directories_counts_files_and_code() -> None:
         DirectoryRow(name="tests/unit", files=1, code=3),
         DirectoryRow(name=".", files=1, code=2),
     )
+
+
+def test_directory_buckets_keep_package_prefixes() -> None:
+    rows = [
+        row("packages/app/tests/unit/test_cli.py", 10),
+        row("packages/app/tests/unit/test_config.py", 4),
+        row("packages/lib/tests/unit/test_parser.py", 3),
+    ]
+    expected = (
+        DirectoryRow(name="packages/app/tests/unit", files=2, code=14),
+        DirectoryRow(name="packages/lib/tests/unit", files=1, code=3),
+    )
+
+    assert classify.aggregate_directories(rows) == expected
+    assert classify.build_file_aggregate_report(rows).directory_rows == expected
+    assert classify.bucket_directory(rows[0].path) == expected[0].name
+    assert classify.bucket_directory(rows[2].path) == expected[1].name
 
 
 def test_aggregate_rows_sort_by_code_files_and_name() -> None:
@@ -245,7 +286,7 @@ def test_file_aggregation_normalizes_each_path_rule_once(monkeypatch: pytest.Mon
     )
     assert report.directory_rows == (
         DirectoryRow("lib/core", 64, 256),
-        DirectoryRow("checks/unit", 64, 192),
+        DirectoryRow("lib/core/checks/unit", 64, 192),
         DirectoryRow("guide", 64, 128),
         DirectoryRow("shells/desk", 64, 64),
     )
@@ -301,21 +342,21 @@ def test_file_report_classifies_rows_as_they_arrive(monkeypatch: pytest.MonkeyPa
     )
     checks = 0
     checks_before_yield: list[int] = []
-    match_subpath = classify._first_matching_subpath_span
+    match_test_dir = classify._first_matching_test_dir_end
 
     def count_test_dir_checks(
         parts: tuple[str, ...], paths: Iterable[tuple[str, ...]]
-    ) -> tuple[int, int] | None:
+    ) -> int | None:
         nonlocal checks
         checks += 1
-        return match_subpath(parts, paths)
+        return match_test_dir(parts, paths)
 
     def file_rows() -> Iterator[FileRow]:
         for item in rows:
             checks_before_yield.append(checks)
             yield item
 
-    monkeypatch.setattr(classify, "_first_matching_subpath_span", count_test_dir_checks)
+    monkeypatch.setattr(classify, "_first_matching_test_dir_end", count_test_dir_checks)
     actual = classify.build_file_aggregate_report(
         file_rows(),
         source_dirs=iter(source_dirs),
