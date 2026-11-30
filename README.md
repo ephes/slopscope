@@ -90,9 +90,10 @@ returns exit code 2 with a diagnostic and no report; auto mode does not fall bac
 This applies to language summaries, file summaries, and cloc-backed profiles, including slow large repositories.
 Use `--engine python` for physical-line counts if cloc takes too long.
 
-Cloc output and filenames must decode strictly using the process locale encoding. Invalid bytes in
-either stdout or stderr return exit code 2 with a bounded diagnostic and no report; filenames are
-never replacement-decoded. Use a matching UTF-8 locale for UTF-8 filenames.
+Cloc stdout (including CSV filenames) must decode strictly using the process locale encoding.
+Invalid stdout bytes return exit code 2 with a bounded diagnostic and no report. Stderr diagnostics
+use the same encoding with replacement for undecodable bytes and preserve the cloc exit status
+when stdout decodes successfully. Use a matching UTF-8 locale for UTF-8 filenames.
 
 Cloc CSV parsing preserves embedded LF, CR, and CRLF sequences, commas, tabs, and boundary whitespace
 in quoted filenames. Stderr diagnostics normalize line endings to LF.

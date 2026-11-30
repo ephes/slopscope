@@ -106,3 +106,23 @@ def test_cloc_capture_preserves_csv_filename_newlines(tmp_path: Path) -> None:
         ("split\r\nname.py", 3),
     ]
     assert result.stderr == "first\nsecond\nthird\n"
+
+
+@pytest.mark.parametrize("returncode", [0, 7])
+def test_cloc_keeps_csv_and_status_with_undecodable_diagnostics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncode: int
+) -> None:
+    monkeypatch.setattr(io, "text_encoding", lambda _: "ascii")
+    stdout = b"language,filename,blank,comment,code\nPython,app.py,0,0,3\n"
+    stderr = b"cloc warning: \xff\r\n"
+    script = (
+        f"import sys; sys.stdout.buffer.write({stdout!r}); "
+        f"sys.stderr.buffer.write({stderr!r}); sys.exit({returncode})"
+    )
+
+    result = cloc.run_command([sys.executable, "-c", script])
+
+    assert result.returncode == returncode
+    rows = cloc.parse_file_summary_csv(result.stdout, root=tmp_path)
+    assert [(row.path, row.code) for row in rows] == [("app.py", 3)]
+    assert result.stderr == "cloc warning: \ufffd\n"

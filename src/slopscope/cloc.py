@@ -73,9 +73,9 @@ def run_command(command: Sequence[str]) -> ClocResult:
     encoding = io.text_encoding(None)
     try:
         stdout = io.TextIOWrapper(io.BytesIO(result.stdout), encoding=encoding, newline="").read()
-        stderr = io.TextIOWrapper(io.BytesIO(result.stderr), encoding=encoding).read()
     except UnicodeDecodeError:
         return ClocResult(2, "", "slopscope: could not decode cloc output with the locale encoding")
+    stderr = io.TextIOWrapper(io.BytesIO(result.stderr), encoding=encoding, errors="replace").read()
     return ClocResult(result.returncode, stdout, stderr)
 
 

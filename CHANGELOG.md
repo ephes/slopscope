@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Preserve valid cloc CSV and the process exit status when stderr contains undecodable bytes.
+  Diagnostics use replacement characters and stdout decoding remains strict.
+
 - Bound distribution smoke subprocesses to 60 seconds for environment creation, 300 seconds for
   installation, and 30 seconds per import or CLI invocation. Timeout and nonzero-exit errors name the
   artifact and stage.
