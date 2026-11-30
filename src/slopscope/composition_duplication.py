@@ -221,20 +221,11 @@ def find_duplicates(
         if len(members) < 2 or _continues_block(members, covered_by, blocks, budget=budget):
             continue
 
-        extended = _extend_blocks(
+        # The first extended block always spans every member window, so its copies supply the
+        # line coverage of the verified group.
+        for block_members, length in _extend_blocks(
             members, min_tokens, anchor_segment, anchor_position, segments, budget=budget
-        )
-        if not extended:
-            # Verified windows still count if extension emits no block for the group.
-            for anchor in members:
-                budget.reserve(output=1)
-                file_index, segment = segments[anchor_segment[anchor]]
-                position = anchor_position[anchor]
-                intervals.setdefault(file_index, []).append(
-                    (segment.lines[position], segment.lines[position + min_tokens - 1])
-                )
-
-        for block_members, length in extended:
+        ):
             block_index = len(blocks)
             occurrences: list[Occurrence] = []
             for occurrence_index, anchor in enumerate(block_members):
