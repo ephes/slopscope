@@ -353,7 +353,9 @@ physical line for duplicate counting. The byte records whether the line contribu
 `duplicated_lines`.
 
 Largest duplicate blocks are ranked by the physical lines spanned by their longest copy, then by number of copies and
-tokens, and list up to five locations each.
+tokens (all descending), then by the first copy's path and start line (ascending). The report builds location rows only
+for blocks selected by `--limit`. Duplicated line counts still include coverage from every detected match.
+Human-readable output lists up to five locations per block.
 
 Direct callers of `slopscope.composition_duplication.find_duplicates` can set `min_tokens` as low as 1.
 Zero, negative values, booleans, and other non-integer inputs raise `ValueError` before anchor indexing.
@@ -368,7 +370,9 @@ subgroup extension, and coverage scans share the work allowance across all group
 
 Continuation checks intersect one anchor's coverage at a time, retaining only common block
 IDs and stopping when none remain. A shared block suppresses the continuation only when
-the group covers all of that block's distinct copies.
+the group covers all of that block's distinct copies. Suppressed continuations reuse the
+existing block's line coverage. Otherwise the first extended block spans every verified
+window of the group, so block copies supply all line intervals.
 
 Each attempt to extend a match by one token charges the full group size. The list of copies
 compared against the reference is built once per group. Entries are charged before retention,
