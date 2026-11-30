@@ -567,8 +567,9 @@ and Rich output from the development environment.
 GitHub Actions runs the same four checks (`.github/workflows/ci.yml`) on every push and pull request, against the
 locked dependencies on Python 3.11 and 3.13. The workflow also builds the wheel and sdist, installs each into a separate environment without Rich, and
 runs both published commands from a temporary directory against a synthetic Python fixture. It checks help
-and Python-engine JSON counts without importing the checkout. The workflow has read-only repository
-permissions and uses no secrets.
+and Python-engine JSON counts without importing the checkout. The provenance and JSON checks also
+run with Python optimization enabled, and a failed check names the artifact and check or command.
+The workflow has read-only repository permissions and uses no secrets.
 
 Build the local package without publishing:
 

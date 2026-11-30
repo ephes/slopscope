@@ -9,6 +9,20 @@ import sys
 import tempfile
 from pathlib import Path
 
+CHECK_ISOLATED_IMPORT = """
+import importlib.util
+import pathlib
+import sys
+
+import slopscope
+
+artifact = sys.argv[1]
+if not pathlib.Path(slopscope.__file__).is_relative_to(sys.prefix):
+    sys.exit(f"{artifact}: isolated import resolved slopscope outside the test environment")
+if importlib.util.find_spec("rich") is not None:
+    sys.exit(f"{artifact}: isolated import unexpectedly found Rich")
+"""
+
 
 def smoke(artifact: Path) -> None:
     artifact = artifact.resolve(strict=True)
@@ -28,14 +42,7 @@ def smoke(artifact: Path) -> None:
             check=True,
         )
         subprocess.run(
-            [
-                str(python),
-                "-I",
-                "-c",
-                "import importlib.util, pathlib, slopscope, sys; "
-                "assert pathlib.Path(slopscope.__file__).is_relative_to(sys.prefix); "
-                "assert importlib.util.find_spec('rich') is None",
-            ],
+            [str(python), "-I", "-c", CHECK_ISOLATED_IMPORT, artifact.name],
             cwd=root,
             env=env,
             check=True,
@@ -56,12 +63,25 @@ def smoke(artifact: Path) -> None:
                 capture_output=True,
                 text=True,
             )
-            report = json.loads(result.stdout)
-            assert report["engine"] == "python", report
-            assert report["language_rows"] == [
+            try:
+                report = json.loads(result.stdout)
+            except json.JSONDecodeError as error:
+                raise SystemExit(
+                    f"{artifact.name}: {name} JSON report is invalid: {error}"
+                ) from None
+            expected_rows = [
                 {"language": language, "files": 1, "blank": 0, "comment": 0, "code": 2}
                 for language in ("Python", "SUM")
-            ], report
+            ]
+            if (
+                not isinstance(report, dict)
+                or report.get("engine") != "python"
+                or report.get("language_rows") != expected_rows
+            ):
+                raise SystemExit(
+                    f"{artifact.name}: {name} JSON report has unexpected engine or counts: "
+                    f"{report!r}"
+                )
         print(f"Installed commands passed: {artifact.name}", flush=True)
 
 
