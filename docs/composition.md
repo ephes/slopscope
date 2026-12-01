@@ -333,14 +333,15 @@ Duplicate detection works on tokens, so layout, comments, and blank lines do not
    or changed literals are different code.
 2. Token segmentation records the first retained token at each change of start line as an anchor. Duplicate
    search visits these positions and admits only anchors with enough tokens left in their segment for the
-   configured window (50 tokens by default). Windows are grouped by hash and each group is verified token
-   by token, so a hash collision never reports a false duplicate.
+   configured window (50 tokens by default). Windows are grouped by hash and verified by exact comparison,
+   so a hash collision never reports a false duplicate.
 3. A verified group with two or more windows is a duplicated block. Within one file, a window that overlaps an earlier
    window of the same group is dropped, so copies never overlap. The block is extended to the right while every copy
    still agrees, without letting copies in the same file run into each other. Where copies stop agreeing, the copies
    that still share their next token continue as their own, longer block: when two copies share 100 tokens and a
-   third shares only the first 50, both the three-copy block and the longer two-copy block are reported. A group that
-   only continues an already extended block, with each member inside a different copy of that block, is not reported
+   third shares only the first 50, both the three-copy block and the longer two-copy block are reported. If
+   nearby copies limit the extension, the subgroup keeps the earliest compatible copies in scan order for
+   the next token, and the shorter block keeps all of its copies. A group that only continues an already extended block, with each member inside a different copy of that block, is not reported
    again.
 4. Every copy counts, and no pairwise scores are computed, so a block repeated in many files is one block with many
    copies rather than a quadratic number of pairs.
@@ -366,8 +367,11 @@ Zero, negative values, booleans, and other non-integer inputs raise `ValueError`
 In addition to token and anchor admission, each project has fixed duplicate-analysis budgets:
 1,000,000 cumulative metadata entries for blocks, occurrence memberships, line intervals, and
 anchor coverage memberships, plus 100,000,000 work units. Each token word in an anchor
-window is charged before copying, byte conversion, and hashing. Verification,
-subgroup extension, and coverage scans share the work allowance across all groups.
+window is charged before copying, byte conversion, hashing, and comparison with a cached exact key.
+Buckets with at least two anchors can retain one exact key each, up to 8 MiB of key bytes across the
+analysis. Matching anchors reuse the bytes already produced for hashing. A bucket that has a collision,
+uses mixed token representations, or cannot cache a key is verified token by token under the same work
+allowance. Subgroup extension and coverage scans also share that allowance.
 
 Continuation checks intersect one anchor's coverage at a time, retaining only common block
 IDs and stopping when none remain. A shared block suppresses the continuation only when

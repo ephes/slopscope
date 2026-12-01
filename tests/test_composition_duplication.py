@@ -399,6 +399,28 @@ def test_overlapping_windows_in_one_file_are_not_separate_copies() -> None:
     assert result.intervals == {0: [(1, 12)]}
 
 
+def test_overlap_keeps_short_block_and_extends_compatible_copies() -> None:
+    from array import array
+
+    segment = composition_duplication.Segment
+    first = segment(array("i", [1, 2, 1, 2, 1, 9]), array("i", [1, 1, 2, 2, 2, 2]))
+    longer = segment(array("i", [1, 2, 1, 2, 8]), array("i", [1, 1, 1, 1, 1]))
+
+    other = segment(array("i", [1, 2, 1, 2, 7]), array("i", [1, 1, 1, 1, 1]))
+
+    result = composition_duplication.find_duplicates([[first], [longer], [other]], min_tokens=2)
+
+    occurrence = composition_duplication.Occurrence
+    block = composition_duplication.Block
+    assert result.blocks == (
+        block(
+            2, (occurrence(0, 1, 1), occurrence(0, 2, 2), occurrence(1, 1, 1), occurrence(2, 1, 1))
+        ),
+        block(4, (occurrence(0, 1, 2), occurrence(1, 1, 1), occurrence(2, 1, 1))),
+    )
+    assert result.intervals == {0: [(1, 2)], 1: [(1, 1)], 2: [(1, 1)]}
+
+
 def test_subgroups_limited_by_overlap_are_not_reported_again() -> None:
     interner: dict[str, int] = {}
     unit = "a = b + c\n"  # five tokens per line
@@ -656,3 +678,55 @@ def test_anchor_hashing_is_charged_before_copying(monkeypatch: pytest.MonkeyPatc
     assert hashed_words == 100
     monkeypatch.setattr(composition_duplication, "MAX_DUPLICATE_WORK", 51 * 50)
     assert composition_duplication.find_duplicates([[segment]], min_tokens=50).blocks == ()
+
+
+def test_dense_duplicate_windows_reuse_exact_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    from array import array
+    from typing import cast
+
+    width = 1024
+    equal_copies = 64
+    window_copies = 0
+
+    class MeasuredTokens:
+        def __init__(self, last: int) -> None:
+            self.ids: array[int] = array("i", [*range(width - 1), last])
+            self.typecode = self.ids.typecode
+
+        def __len__(self) -> int:
+            return len(self.ids)
+
+        def __getitem__(self, index: slice) -> array[int]:
+            nonlocal window_copies
+            window_copies += 1
+            return self.ids[index]
+
+    files = [
+        [
+            composition_duplication.Segment(
+                cast("array[int]", MeasuredTokens(last)), array("i", [1]) * width
+            )
+        ]
+        for last in [width] * equal_copies + [width + 1] * 2 + [width + 2]
+    ]
+
+    result = composition_duplication.find_duplicates(files, min_tokens=width)
+    occurrence = composition_duplication.Occurrence
+    block = composition_duplication.Block
+    assert result.blocks == (
+        block(width, tuple(occurrence(index, 1, 1) for index in range(equal_copies))),
+        block(width, (occurrence(equal_copies, 1, 1), occurrence(equal_copies + 1, 1, 1))),
+    )
+    # One extra copy for the first key in each populated bucket.
+    assert window_copies == len(files) + 2
+
+    with monkeypatch.context() as patch:
+        patch.setattr(composition_duplication, "hash", lambda _: 0, raising=False)
+        assert composition_duplication.find_duplicates(files, min_tokens=width) == result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(composition_duplication, "MAX_DUPLICATE_WORK", 70 * width)
+        assert composition_duplication.find_duplicates(files, min_tokens=width) == result
+
+    monkeypatch.setattr(composition_duplication, "_MAX_CACHED_WINDOW_BYTES", 0)
+    assert composition_duplication.find_duplicates(files, min_tokens=width) == result
