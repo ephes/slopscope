@@ -22,6 +22,7 @@ DEFAULT_MIN_TOKENS = 50
 DUPLICATION_VERSION = 1
 MAX_DUPLICATE_OUTPUT_ITEMS = 1_000_000
 MAX_DUPLICATE_WORK = 100_000_000
+_MAX_CACHED_WINDOW_BYTES = 8 * 1024 * 1024
 
 _SKIPPED_TOKEN_TYPES = frozenset(
     {
@@ -188,47 +189,7 @@ def find_duplicates(
         for segment in file_segments
     ]
 
-    # Anchors: (segment index, token position) for every line start with a full window.
-    anchor_segment: array[int] = array("i")
-    anchor_position: array[int] = array("i")
-    first_by_hash: dict[int, int] = {}
-    buckets: dict[int, list[int]] = {}
-    for segment_index, (_file_index, segment) in enumerate(segments):
-        ids = segment.ids
-        last_start = len(ids) - min_tokens
-        for position in segment.anchors:
-            if position > last_start:
-                break
-            # Charge the window copy, byte conversion, and hash before doing that work.
-            budget.reserve(work=min_tokens)
-            anchor = len(anchor_position)
-            anchor_segment.append(segment_index)
-            anchor_position.append(position)
-            key = hash(ids[position : position + min_tokens].tobytes())
-            first = first_by_hash.setdefault(key, anchor)
-            if first != anchor:
-                buckets.setdefault(key, [first]).append(anchor)
-
-    def window(anchor: int) -> array[int]:
-        position = anchor_position[anchor]
-        return segments[anchor_segment[anchor]][1].ids[position : position + min_tokens]
-
-    # Buckets and their verified groups retain ascending anchor order: segment, then position.
-    groups: list[list[int]] = []
-    for bucket in buckets.values():
-        verified: list[tuple[array[int], list[int]]] = []
-        for anchor in bucket:
-            budget.reserve(work=min_tokens)
-            tokens = window(anchor)
-            for reference, members in verified:
-                budget.reserve(work=min_tokens)
-                if reference == tokens:
-                    members.append(anchor)
-                    break
-            else:
-                verified.append((tokens, [anchor]))
-        groups.extend(members for _reference, members in verified if len(members) > 1)
-    groups.sort(key=lambda members: members[0])
+    anchor_segment, anchor_position, groups = _verified_groups(segments, min_tokens, budget)
 
     intervals: dict[int, list[tuple[int, int]]] = {}
     # Anchor -> every (block index, occurrence index) whose copy contains the anchor's window.
@@ -271,6 +232,75 @@ def find_duplicates(
         intervals={file_index: _merge(spans) for file_index, spans in intervals.items()},
         blocks=tuple(blocks),
     )
+
+
+def _verified_groups(
+    segments: Sequence[tuple[int, Segment]], min_tokens: int, budget: _DuplicateBudget
+) -> tuple[array[int], array[int], list[list[int]]]:
+    """Index the windows at line anchors and group them by exact token sequence."""
+
+    # Anchors: (segment index, token position) for every line start with a full window.
+    anchor_segment: array[int] = array("i")
+    anchor_position: array[int] = array("i")
+    first_by_hash: dict[int, int] = {}
+    buckets: dict[int, list[int]] = {}
+    exact_keys: dict[int, tuple[str, bytes]] = {}
+    cache_bytes_left = _MAX_CACHED_WINDOW_BYTES
+
+    def window(anchor: int) -> array[int]:
+        position = anchor_position[anchor]
+        return segments[anchor_segment[anchor]][1].ids[position : position + min_tokens]
+
+    for segment_index, (_file_index, segment) in enumerate(segments):
+        ids = segment.ids
+        last_start = len(ids) - min_tokens
+        for position in segment.anchors:
+            if position > last_start:
+                break
+            # Admit the window copy, byte conversion, hash, and one exact-key check together.
+            budget.reserve(work=min_tokens)
+            anchor = len(anchor_position)
+            anchor_segment.append(segment_index)
+            anchor_position.append(position)
+            exact = ids[position : position + min_tokens].tobytes()
+            key = hash(exact)
+            first = first_by_hash.setdefault(key, anchor)
+            if first == anchor:
+                continue
+            bucket = buckets.setdefault(key, [first])
+            bucket.append(anchor)
+            if len(bucket) == 2 and len(exact) <= cache_bytes_left:
+                first_ids = segments[anchor_segment[first]][1].ids
+                if first_ids.typecode == ids.typecode:
+                    budget.reserve(work=min_tokens)
+                    exact_keys[key] = (ids.typecode, window(first).tobytes())
+                    cache_bytes_left -= len(exact)
+            cached = exact_keys.get(key)
+            if cached is not None and cached != (ids.typecode, exact):
+                # Defer mixed representations and hash collisions to token-by-token verification.
+                cache_bytes_left += len(cached[1])
+                del exact_keys[key]
+
+    # Buckets and their verified groups retain ascending anchor order: segment, then position.
+    groups: list[list[int]] = []
+    for key, bucket in buckets.items():
+        if key in exact_keys:
+            groups.append(bucket)
+            continue
+        verified: list[tuple[array[int], list[int]]] = []
+        for anchor in bucket:
+            budget.reserve(work=min_tokens)
+            tokens = window(anchor)
+            for reference, members in verified:
+                budget.reserve(work=min_tokens)
+                if reference == tokens:
+                    members.append(anchor)
+                    break
+            else:
+                verified.append((tokens, [anchor]))
+        groups.extend(members for _reference, members in verified if len(members) > 1)
+    groups.sort(key=lambda members: members[0])
+    return anchor_segment, anchor_position, groups
 
 
 def _without_overlaps(

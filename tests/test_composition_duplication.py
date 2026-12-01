@@ -678,3 +678,55 @@ def test_anchor_hashing_is_charged_before_copying(monkeypatch: pytest.MonkeyPatc
     assert hashed_words == 100
     monkeypatch.setattr(composition_duplication, "MAX_DUPLICATE_WORK", 51 * 50)
     assert composition_duplication.find_duplicates([[segment]], min_tokens=50).blocks == ()
+
+
+def test_dense_duplicate_windows_reuse_exact_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    from array import array
+    from typing import cast
+
+    width = 1024
+    equal_copies = 64
+    window_copies = 0
+
+    class MeasuredTokens:
+        def __init__(self, last: int) -> None:
+            self.ids: array[int] = array("i", [*range(width - 1), last])
+            self.typecode = self.ids.typecode
+
+        def __len__(self) -> int:
+            return len(self.ids)
+
+        def __getitem__(self, index: slice) -> array[int]:
+            nonlocal window_copies
+            window_copies += 1
+            return self.ids[index]
+
+    files = [
+        [
+            composition_duplication.Segment(
+                cast("array[int]", MeasuredTokens(last)), array("i", [1]) * width
+            )
+        ]
+        for last in [width] * equal_copies + [width + 1] * 2 + [width + 2]
+    ]
+
+    result = composition_duplication.find_duplicates(files, min_tokens=width)
+    occurrence = composition_duplication.Occurrence
+    block = composition_duplication.Block
+    assert result.blocks == (
+        block(width, tuple(occurrence(index, 1, 1) for index in range(equal_copies))),
+        block(width, (occurrence(equal_copies, 1, 1), occurrence(equal_copies + 1, 1, 1))),
+    )
+    # One extra copy for the first key in each populated bucket.
+    assert window_copies == len(files) + 2
+
+    with monkeypatch.context() as patch:
+        patch.setattr(composition_duplication, "hash", lambda _: 0, raising=False)
+        assert composition_duplication.find_duplicates(files, min_tokens=width) == result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(composition_duplication, "MAX_DUPLICATE_WORK", 70 * width)
+        assert composition_duplication.find_duplicates(files, min_tokens=width) == result
+
+    monkeypatch.setattr(composition_duplication, "_MAX_CACHED_WINDOW_BYTES", 0)
+    assert composition_duplication.find_duplicates(files, min_tokens=width) == result

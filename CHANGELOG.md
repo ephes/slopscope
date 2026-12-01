@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Reuse exact window keys for dense duplicate buckets within a bounded cache, preserving exact verification
+  for hash collisions.
+
 - Preserve longer duplicate subgroups when nearby copies cap the common block at an overlap boundary.
 
 - Record duplicate anchors during token segmentation so window search skips positions inside
