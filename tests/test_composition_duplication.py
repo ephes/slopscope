@@ -399,6 +399,28 @@ def test_overlapping_windows_in_one_file_are_not_separate_copies() -> None:
     assert result.intervals == {0: [(1, 12)]}
 
 
+def test_overlap_keeps_short_block_and_extends_compatible_copies() -> None:
+    from array import array
+
+    segment = composition_duplication.Segment
+    first = segment(array("i", [1, 2, 1, 2, 1, 9]), array("i", [1, 1, 2, 2, 2, 2]))
+    longer = segment(array("i", [1, 2, 1, 2, 8]), array("i", [1, 1, 1, 1, 1]))
+
+    other = segment(array("i", [1, 2, 1, 2, 7]), array("i", [1, 1, 1, 1, 1]))
+
+    result = composition_duplication.find_duplicates([[first], [longer], [other]], min_tokens=2)
+
+    occurrence = composition_duplication.Occurrence
+    block = composition_duplication.Block
+    assert result.blocks == (
+        block(
+            2, (occurrence(0, 1, 1), occurrence(0, 2, 2), occurrence(1, 1, 1), occurrence(2, 1, 1))
+        ),
+        block(4, (occurrence(0, 1, 2), occurrence(1, 1, 1), occurrence(2, 1, 1))),
+    )
+    assert result.intervals == {0: [(1, 2)], 1: [(1, 1)], 2: [(1, 1)]}
+
+
 def test_subgroups_limited_by_overlap_are_not_reported_again() -> None:
     interner: dict[str, int] = {}
     unit = "a = b + c\n"  # five tokens per line

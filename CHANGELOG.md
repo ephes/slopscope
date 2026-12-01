@@ -8,6 +8,8 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Preserve longer duplicate subgroups when nearby copies cap the common block at an overlap boundary.
+
 - Record duplicate anchors during token segmentation so window search skips positions inside
   long physical lines.
 

@@ -6,8 +6,8 @@ physical line is an *anchor*. The ``min_tokens`` tokens from each anchor form a 
 are grouped by hash and then verified token by token. A verified group with at least two windows
 is a duplicate; windows that overlap an earlier window of the same group in the same segment are
 dropped. Groups are extended to the right while every occurrence still agrees, copies that keep
-agreeing after others stop are extended as their own subgroup, and groups that only continue an
-already extended block are skipped, so each duplicated block is reported once with all of its
+agreeing after others stop are extended as their own non-overlapping subgroup, and groups that
+only continue an already extended block are skipped. Each block is reported with all of its
 occurrences and no pairwise scores.
 """
 
@@ -394,6 +394,12 @@ def _extend_blocks(
                 next_tokens.setdefault(ids[position + length], []).append(anchor)
         # Reverse insertion order so the stack preserves the recursive depth-first order.
         for agreeing in reversed(next_tokens.values()):
+            if len(agreeing) < 2:
+                continue
+            if length == limit:
+                # A shared next token can still leave adjacent copies too close to extend.
+                budget.reserve(work=len(agreeing))
+                agreeing = _without_overlaps(agreeing, anchor_segment, anchor_position, length + 1)
             if 2 <= len(agreeing) < len(members):
                 budget.reserve(work=len(agreeing))
                 pending.append((agreeing, length, True))

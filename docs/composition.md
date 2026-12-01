@@ -339,8 +339,9 @@ Duplicate detection works on tokens, so layout, comments, and blank lines do not
    window of the same group is dropped, so copies never overlap. The block is extended to the right while every copy
    still agrees, without letting copies in the same file run into each other. Where copies stop agreeing, the copies
    that still share their next token continue as their own, longer block: when two copies share 100 tokens and a
-   third shares only the first 50, both the three-copy block and the longer two-copy block are reported. A group that
-   only continues an already extended block, with each member inside a different copy of that block, is not reported
+   third shares only the first 50, both the three-copy block and the longer two-copy block are reported. If
+   nearby copies limit the extension, the subgroup keeps the earliest compatible copies in scan order for
+   the next token, and the shorter block keeps all of its copies. A group that only continues an already extended block, with each member inside a different copy of that block, is not reported
    again.
 4. Every copy counts, and no pairwise scores are computed, so a block repeated in many files is one block with many
    copies rather than a quadratic number of pairs.
