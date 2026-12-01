@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Reuse scan order for duplicate overlap checks and subgroup extension, avoiding repeated
+  copy sorting while preserving block order and work budgets.
+
 - Match configured test directories against parent directories so files named `tests` can count as source.
 - Keep repository-relative prefixes in nested test directory buckets so packages have separate totals.
 

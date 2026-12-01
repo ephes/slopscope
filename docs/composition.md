@@ -375,7 +375,9 @@ existing block's line coverage. Otherwise the first extended block spans every v
 window of the group, so block copies supply all line intervals.
 
 Each attempt to extend a match by one token charges the full group size. The list of copies
-compared against the reference is built once per group. Entries are charged before retention,
+compared against the reference is built once per group. Verified groups and their subgroups
+retain scan order, so overlap checks use consecutive copies within each segment.
+Entries are charged before retention,
 including subgroup results before materializing occurrences.
 These limits are not configurable and do not change counts or ordering below the ceiling.
 Exhaustion returns exit code 2 with an incomplete-analysis diagnostic, no partial report or

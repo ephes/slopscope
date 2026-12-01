@@ -377,6 +377,35 @@ def test_subgroups_limited_by_overlap_are_not_reported_again() -> None:
     assert [(block.tokens, len(block.occurrences)) for block in result.blocks] == [(5, 4)]
 
 
+def test_interleaved_subgroups_preserve_copy_order_without_sorting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    interner: dict[str, int] = {}
+    first = segments("a = x\na = y\n", interner)
+    second = segments("a = y\na = x\n", interner)
+    copy_sorts: list[list[int]] = []
+
+    def track_sorts(values: list[Any]) -> list[Any]:
+        if values and isinstance(values[0], int):
+            copy_sorts.append(values)
+        return sorted(values)
+
+    monkeypatch.setattr(composition_duplication, "sorted", track_sorts, raising=False)
+    result = composition_duplication.find_duplicates([first, second], min_tokens=2)
+
+    occurrence = composition_duplication.Occurrence
+    block = composition_duplication.Block
+    assert result.blocks == (
+        block(
+            2, (occurrence(0, 1, 1), occurrence(0, 2, 2), occurrence(1, 1, 1), occurrence(1, 2, 2))
+        ),
+        block(3, (occurrence(0, 1, 1), occurrence(1, 2, 2))),
+        block(3, (occurrence(0, 2, 2), occurrence(1, 1, 1))),
+    )
+    assert result.intervals == {0: [(1, 2)], 1: [(1, 2)]}
+    assert copy_sorts == []
+
+
 def test_extension_compares_only_within_segments() -> None:
     from array import array
     from typing import cast

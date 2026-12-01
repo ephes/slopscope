@@ -195,6 +195,7 @@ def find_duplicates(
         position = anchor_position[anchor]
         return segments[anchor_segment[anchor]][1].ids[position : position + min_tokens]
 
+    # Buckets and their verified groups retain ascending anchor order: segment, then position.
     groups: list[list[int]] = []
     for bucket in buckets.values():
         verified: list[tuple[array[int], list[int]]] = []
@@ -260,17 +261,18 @@ def _without_overlaps(
     anchor_position: array[int],
     min_tokens: int,
 ) -> list[int]:
-    """Drop windows that overlap an earlier kept window of the same segment."""
+    """Drop overlaps in a group ordered by segment and position."""
 
     kept: list[int] = []
-    last_kept: dict[int, int] = {}
-    for anchor in sorted(group):
+    previous_segment = -1
+    previous_end = 0
+    for anchor in group:
         segment = anchor_segment[anchor]
         position = anchor_position[anchor]
-        previous = last_kept.get(segment)
-        if previous is not None and position < previous + min_tokens:
+        if segment == previous_segment and position < previous_end:
             continue
-        last_kept[segment] = position
+        previous_segment = segment
+        previous_end = position + min_tokens
         kept.append(anchor)
     return kept
 
@@ -327,7 +329,8 @@ def _extend_blocks(
 
     When copies stop agreeing, the copies that still share their next token form subgroups, so
     two copies that share more than a third one are also reported as their own, longer block.
-    Copies in the same segment never run into each other.
+    Members and their subgroups stay ordered by segment and position, so only adjacent
+    copies in the same segment can limit extension.
     """
 
     if budget is None:
@@ -346,16 +349,16 @@ def _extend_blocks(
             )
             for anchor in members
         ]
-        limit = min(len(ids) - position for ids, position, _segment in starts)
-        positions_by_segment: dict[int, list[int]] = {}
-        for _ids, position, segment in starts:
-            positions_by_segment.setdefault(segment, []).append(position)
-        for positions in positions_by_segment.values():
-            ordered = sorted(positions)
-            for first, second in zip(ordered, ordered[1:], strict=False):
-                limit = min(limit, second - first)
-        reference_ids, reference_position, _segment = starts[0]
+        reference_ids, reference_position, previous_segment = starts[0]
+        limit = len(reference_ids) - reference_position
+        previous_position = reference_position
         other_starts = starts[1:]
+        for ids, position, segment in other_starts:
+            limit = min(limit, len(ids) - position)
+            if segment == previous_segment:
+                limit = min(limit, position - previous_position)
+            previous_segment = segment
+            previous_position = position
         while length < limit:
             budget.reserve(work=len(starts))
             token = reference_ids[reference_position + length]
