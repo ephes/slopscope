@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Record duplicate anchors during token segmentation so window search skips positions inside
+  long physical lines.
+
 - Reuse scan order for duplicate overlap checks and subgroup extension, avoiding repeated
   copy sorting while preserving block order and work budgets.
 

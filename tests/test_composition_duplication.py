@@ -64,6 +64,42 @@ def test_segments_skip_comments_layout_and_break_at_docstrings() -> None:
         ["x", "=", "1", "def", "f", "(", ")", ":"],
         ["return", "x"],
     ]
+    assert [list(segment.anchors) for segment in result] == [[0, 3], [0]]
+
+
+def test_search_skips_non_anchor_positions_on_long_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = "values = (" + "1, " * 2048 + ")\nstop = 2\npass\n"
+    interner: dict[str, int] = {}
+    first = segments(source, interner)
+    second = segments(source, interner)
+    scanned_positions = 0
+    hashed_windows = 0
+
+    def track_positions(stop: int) -> Iterator[int]:
+        nonlocal scanned_positions
+        for position in range(stop):
+            scanned_positions += 1
+            yield position
+
+    def track_hash(value: bytes) -> int:
+        nonlocal hashed_windows
+        hashed_windows += 1
+        return hash(value)
+
+    monkeypatch.setattr(composition_duplication, "range", track_positions, raising=False)
+    monkeypatch.setattr(composition_duplication, "hash", track_hash, raising=False)
+    result = composition_duplication.find_duplicates([first, second], min_tokens=4)
+
+    occurrence = composition_duplication.Occurrence
+    assert result.blocks == (
+        composition_duplication.Block(
+            len(first[0].ids), (occurrence(0, 1, 3), occurrence(1, 1, 3))
+        ),
+    )
+    assert result.intervals == {0: [(1, 3)], 1: [(1, 3)]}
+    # Line two has exactly enough tokens left for its window; line three is too short.
+    assert hashed_windows == 4
+    assert scanned_positions <= hashed_windows
 
 
 def test_identical_blocks_are_found_once_with_every_occurrence(tmp_path: Path) -> None:

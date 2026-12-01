@@ -16,7 +16,7 @@ from __future__ import annotations
 import tokenize
 from array import array
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 DEFAULT_MIN_TOKENS = 50
 DUPLICATION_VERSION = 1
@@ -38,10 +38,21 @@ _SKIPPED_TOKEN_TYPES = frozenset(
 
 @dataclass(frozen=True)
 class Segment:
-    """A run of code tokens from one file: interned token ids and their line numbers."""
+    """Interned token ids, start lines, and ascending line-anchor positions for one run."""
 
     ids: array[int]
     lines: array[int]
+    anchors: array[int] = field(default_factory=lambda: array("i"), repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # Direct callers supplying just ids and lines also index anchors at construction.
+        if self.anchors:
+            return
+        previous_line = None
+        for position, row in enumerate(self.lines):
+            if row != previous_line:
+                self.anchors.append(position)
+                previous_line = row
 
 
 @dataclass(frozen=True)
@@ -134,23 +145,29 @@ def token_segments(
     segments: list[Segment] = []
     ids: array[int] = array("i")
     lines: array[int] = array("i")
+    positions: array[int] = array("i")
+    previous_line = None
     for token in tokens:
         if token.type in _SKIPPED_TOKEN_TYPES:
             continue
         row = token.start[0]
         if row <= len(line_categories) and line_categories[row - 1] == "docstring":
             if ids:
-                segments.append(Segment(ids=ids, lines=lines))
-                ids, lines = array("i"), array("i")
+                segments.append(Segment(ids=ids, lines=lines, anchors=positions))
+                ids, lines, positions = array("i"), array("i"), array("i")
+                previous_line = None
             continue
         token_id = interner.get(token.string)
         if token_id is None:
             token_id = len(interner)
             interner[token.string] = token_id
+        if row != previous_line:
+            positions.append(len(ids))
+            previous_line = row
         ids.append(token_id)
         lines.append(row)
     if ids:
-        segments.append(Segment(ids=ids, lines=lines))
+        segments.append(Segment(ids=ids, lines=lines, anchors=positions))
     return tuple(segments)
 
 
@@ -177,10 +194,11 @@ def find_duplicates(
     first_by_hash: dict[int, int] = {}
     buckets: dict[int, list[int]] = {}
     for segment_index, (_file_index, segment) in enumerate(segments):
-        ids, lines = segment.ids, segment.lines
-        for position in range(len(ids) - min_tokens + 1):
-            if position and lines[position] == lines[position - 1]:
-                continue
+        ids = segment.ids
+        last_start = len(ids) - min_tokens
+        for position in segment.anchors:
+            if position > last_start:
+                break
             # Charge the window copy, byte conversion, and hash before doing that work.
             budget.reserve(work=min_tokens)
             anchor = len(anchor_position)
