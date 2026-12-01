@@ -16,7 +16,7 @@ from __future__ import annotations
 import tokenize
 from array import array
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 DEFAULT_MIN_TOKENS = 50
 DUPLICATION_VERSION = 1
@@ -38,10 +38,21 @@ _SKIPPED_TOKEN_TYPES = frozenset(
 
 @dataclass(frozen=True)
 class Segment:
-    """A run of code tokens from one file: interned token ids and their line numbers."""
+    """Interned token ids, start lines, and ascending line-anchor positions for one run."""
 
     ids: array[int]
     lines: array[int]
+    anchors: array[int] = field(default_factory=lambda: array("i"), repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # Direct callers supplying just ids and lines also index anchors at construction.
+        if self.anchors:
+            return
+        previous_line = None
+        for position, row in enumerate(self.lines):
+            if row != previous_line:
+                self.anchors.append(position)
+                previous_line = row
 
 
 @dataclass(frozen=True)
@@ -134,23 +145,29 @@ def token_segments(
     segments: list[Segment] = []
     ids: array[int] = array("i")
     lines: array[int] = array("i")
+    positions: array[int] = array("i")
+    previous_line = None
     for token in tokens:
         if token.type in _SKIPPED_TOKEN_TYPES:
             continue
         row = token.start[0]
         if row <= len(line_categories) and line_categories[row - 1] == "docstring":
             if ids:
-                segments.append(Segment(ids=ids, lines=lines))
-                ids, lines = array("i"), array("i")
+                segments.append(Segment(ids=ids, lines=lines, anchors=positions))
+                ids, lines, positions = array("i"), array("i"), array("i")
+                previous_line = None
             continue
         token_id = interner.get(token.string)
         if token_id is None:
             token_id = len(interner)
             interner[token.string] = token_id
+        if row != previous_line:
+            positions.append(len(ids))
+            previous_line = row
         ids.append(token_id)
         lines.append(row)
     if ids:
-        segments.append(Segment(ids=ids, lines=lines))
+        segments.append(Segment(ids=ids, lines=lines, anchors=positions))
     return tuple(segments)
 
 
@@ -177,10 +194,11 @@ def find_duplicates(
     first_by_hash: dict[int, int] = {}
     buckets: dict[int, list[int]] = {}
     for segment_index, (_file_index, segment) in enumerate(segments):
-        ids, lines = segment.ids, segment.lines
-        for position in range(len(ids) - min_tokens + 1):
-            if position and lines[position] == lines[position - 1]:
-                continue
+        ids = segment.ids
+        last_start = len(ids) - min_tokens
+        for position in segment.anchors:
+            if position > last_start:
+                break
             # Charge the window copy, byte conversion, and hash before doing that work.
             budget.reserve(work=min_tokens)
             anchor = len(anchor_position)
@@ -195,6 +213,7 @@ def find_duplicates(
         position = anchor_position[anchor]
         return segments[anchor_segment[anchor]][1].ids[position : position + min_tokens]
 
+    # Buckets and their verified groups retain ascending anchor order: segment, then position.
     groups: list[list[int]] = []
     for bucket in buckets.values():
         verified: list[tuple[array[int], list[int]]] = []
@@ -260,17 +279,18 @@ def _without_overlaps(
     anchor_position: array[int],
     min_tokens: int,
 ) -> list[int]:
-    """Drop windows that overlap an earlier kept window of the same segment."""
+    """Drop overlaps in a group ordered by segment and position."""
 
     kept: list[int] = []
-    last_kept: dict[int, int] = {}
-    for anchor in sorted(group):
+    previous_segment = -1
+    previous_end = 0
+    for anchor in group:
         segment = anchor_segment[anchor]
         position = anchor_position[anchor]
-        previous = last_kept.get(segment)
-        if previous is not None and position < previous + min_tokens:
+        if segment == previous_segment and position < previous_end:
             continue
-        last_kept[segment] = position
+        previous_segment = segment
+        previous_end = position + min_tokens
         kept.append(anchor)
     return kept
 
@@ -327,7 +347,8 @@ def _extend_blocks(
 
     When copies stop agreeing, the copies that still share their next token form subgroups, so
     two copies that share more than a third one are also reported as their own, longer block.
-    Copies in the same segment never run into each other.
+    Members and their subgroups stay ordered by segment and position, so only adjacent
+    copies in the same segment can limit extension.
     """
 
     if budget is None:
@@ -346,16 +367,16 @@ def _extend_blocks(
             )
             for anchor in members
         ]
-        limit = min(len(ids) - position for ids, position, _segment in starts)
-        positions_by_segment: dict[int, list[int]] = {}
-        for _ids, position, segment in starts:
-            positions_by_segment.setdefault(segment, []).append(position)
-        for positions in positions_by_segment.values():
-            ordered = sorted(positions)
-            for first, second in zip(ordered, ordered[1:], strict=False):
-                limit = min(limit, second - first)
-        reference_ids, reference_position, _segment = starts[0]
+        reference_ids, reference_position, previous_segment = starts[0]
+        limit = len(reference_ids) - reference_position
+        previous_position = reference_position
         other_starts = starts[1:]
+        for ids, position, segment in other_starts:
+            limit = min(limit, len(ids) - position)
+            if segment == previous_segment:
+                limit = min(limit, position - previous_position)
+            previous_segment = segment
+            previous_position = position
         while length < limit:
             budget.reserve(work=len(starts))
             token = reference_ids[reference_position + length]

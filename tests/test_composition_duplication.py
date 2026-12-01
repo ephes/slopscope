@@ -64,6 +64,42 @@ def test_segments_skip_comments_layout_and_break_at_docstrings() -> None:
         ["x", "=", "1", "def", "f", "(", ")", ":"],
         ["return", "x"],
     ]
+    assert [list(segment.anchors) for segment in result] == [[0, 3], [0]]
+
+
+def test_search_skips_non_anchor_positions_on_long_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = "values = (" + "1, " * 2048 + ")\nstop = 2\npass\n"
+    interner: dict[str, int] = {}
+    first = segments(source, interner)
+    second = segments(source, interner)
+    scanned_positions = 0
+    hashed_windows = 0
+
+    def track_positions(stop: int) -> Iterator[int]:
+        nonlocal scanned_positions
+        for position in range(stop):
+            scanned_positions += 1
+            yield position
+
+    def track_hash(value: bytes) -> int:
+        nonlocal hashed_windows
+        hashed_windows += 1
+        return hash(value)
+
+    monkeypatch.setattr(composition_duplication, "range", track_positions, raising=False)
+    monkeypatch.setattr(composition_duplication, "hash", track_hash, raising=False)
+    result = composition_duplication.find_duplicates([first, second], min_tokens=4)
+
+    occurrence = composition_duplication.Occurrence
+    assert result.blocks == (
+        composition_duplication.Block(
+            len(first[0].ids), (occurrence(0, 1, 3), occurrence(1, 1, 3))
+        ),
+    )
+    assert result.intervals == {0: [(1, 3)], 1: [(1, 3)]}
+    # Line two has exactly enough tokens left for its window; line three is too short.
+    assert hashed_windows == 4
+    assert scanned_positions <= hashed_windows
 
 
 def test_identical_blocks_are_found_once_with_every_occurrence(tmp_path: Path) -> None:
@@ -375,6 +411,35 @@ def test_subgroups_limited_by_overlap_are_not_reported_again() -> None:
     result = composition_duplication.find_duplicates([first, second], min_tokens=5)
 
     assert [(block.tokens, len(block.occurrences)) for block in result.blocks] == [(5, 4)]
+
+
+def test_interleaved_subgroups_preserve_copy_order_without_sorting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    interner: dict[str, int] = {}
+    first = segments("a = x\na = y\n", interner)
+    second = segments("a = y\na = x\n", interner)
+    copy_sorts: list[list[int]] = []
+
+    def track_sorts(values: list[Any]) -> list[Any]:
+        if values and isinstance(values[0], int):
+            copy_sorts.append(values)
+        return sorted(values)
+
+    monkeypatch.setattr(composition_duplication, "sorted", track_sorts, raising=False)
+    result = composition_duplication.find_duplicates([first, second], min_tokens=2)
+
+    occurrence = composition_duplication.Occurrence
+    block = composition_duplication.Block
+    assert result.blocks == (
+        block(
+            2, (occurrence(0, 1, 1), occurrence(0, 2, 2), occurrence(1, 1, 1), occurrence(1, 2, 2))
+        ),
+        block(3, (occurrence(0, 1, 1), occurrence(1, 2, 2))),
+        block(3, (occurrence(0, 2, 2), occurrence(1, 1, 1))),
+    )
+    assert result.intervals == {0: [(1, 2)], 1: [(1, 2)]}
+    assert copy_sorts == []
 
 
 def test_extension_compares_only_within_segments() -> None:

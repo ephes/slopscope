@@ -331,9 +331,10 @@ Duplicate detection works on tokens, so layout, comments, and blank lines do not
 1. Each file becomes a stream of code tokens. Comments, newlines, indentation tokens, and docstrings are removed, and
    every docstring ends the stream, so a match never spans a docstring. Tokens are compared exactly: renamed variables
    or changed literals are different code.
-2. Every token that starts a physical line is an anchor. The configured number of tokens from each anchor
-   (50 by default) forms a window. Windows are grouped by hash and each group is verified token by token,
-   so a hash collision never reports a false duplicate.
+2. Token segmentation records the first retained token at each change of start line as an anchor. Duplicate
+   search visits these positions and admits only anchors with enough tokens left in their segment for the
+   configured window (50 tokens by default). Windows are grouped by hash and each group is verified token
+   by token, so a hash collision never reports a false duplicate.
 3. A verified group with two or more windows is a duplicated block. Within one file, a window that overlaps an earlier
    window of the same group is dropped, so copies never overlap. The block is extended to the right while every copy
    still agrees, without letting copies in the same file run into each other. Where copies stop agreeing, the copies
@@ -375,7 +376,9 @@ existing block's line coverage. Otherwise the first extended block spans every v
 window of the group, so block copies supply all line intervals.
 
 Each attempt to extend a match by one token charges the full group size. The list of copies
-compared against the reference is built once per group. Entries are charged before retention,
+compared against the reference is built once per group. Verified groups and their subgroups
+retain scan order, so overlap checks use consecutive copies within each segment.
+Entries are charged before retention,
 including subgroup results before materializing occurrences.
 These limits are not configurable and do not change counts or ordering below the ceiling.
 Exhaustion returns exit code 2 with an incomplete-analysis diagnostic, no partial report or
