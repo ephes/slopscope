@@ -3,12 +3,13 @@
 Each file becomes one or more *segments*: runs of code tokens with comments, layout tokens, and
 docstrings removed. Docstrings end a segment, so no match spans one. Every token that starts a
 physical line is an *anchor*. The ``min_tokens`` tokens from each anchor form a window; windows
-are grouped by hash and then verified token by token. A verified group with at least two windows
-is a duplicate; windows that overlap an earlier window of the same group in the same segment are
-dropped. Groups are extended to the right while every occurrence still agrees, copies that keep
-agreeing after others stop are extended as their own non-overlapping subgroup, and groups that
-only continue an already extended block are skipped. Each block is reported with all of its
-occurrences and no pairwise scores.
+are grouped by hash and then verified by exact comparison (a cached byte key for dense buckets,
+token by token otherwise). A verified group with at least two windows is a duplicate; windows
+that overlap an earlier window of the same group in the same segment are dropped. Groups are
+extended to the right while every occurrence still agrees, copies that keep agreeing after others
+stop are extended as their own non-overlapping subgroup, and groups that only continue an already
+extended block are skipped. Each block is reported with all of its occurrences and no pairwise
+scores.
 """
 
 from __future__ import annotations
