@@ -8,6 +8,13 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Report TOML decoder depth exhaustion as a concise configuration error with exit code 2,
+  preserving outputs and the process recursion limit.
+- Limit loaded configuration to regular files of at most 1 MiB, checking the opened descriptor
+  and bounding the actual read. Refuse special files and oversized inputs before analysis or output
+  writes; preserve UTF-8 TOML and symlinks to regular files. A discovered `pyproject.toml` that is
+  not a regular file is refused instead of silently skipped.
+
 - Reuse exact window keys for dense duplicate buckets within a bounded cache, preserving exact verification
   for hash collisions.
 

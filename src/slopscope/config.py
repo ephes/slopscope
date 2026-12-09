@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -10,6 +12,8 @@ from pathlib import Path
 from slopscope import classify
 
 ALL_PROJECTS = "all"
+
+MAX_CONFIG_BYTES = 1024 * 1024
 
 
 class ConfigError(Exception):
@@ -130,7 +134,8 @@ def find_default_config_path(repository_path: Path | str) -> Path | None:
     """Return the default ``pyproject.toml`` path when it exists."""
 
     candidate = Path(repository_path) / "pyproject.toml"
-    if candidate.is_file():
+    # Any existing entry is loaded, so a special file is refused rather than skipped.
+    if candidate.exists():
         return candidate
     return None
 
@@ -148,8 +153,33 @@ def load_config_from_pyproject(path: Path | str) -> SlopscopeConfig:
 
     config_path = Path(path)
     try:
-        with config_path.open("rb") as handle:
-            data = tomllib.load(handle)
+        # Refuse special files by path metadata before opening: opening a device can have
+        # side effects even with O_NONBLOCK. Concurrent replacement of the path between
+        # stat and open is out of scope (no portable atomic check exists); the descriptor
+        # check below only ensures that what is read is a regular file.
+        if not stat.S_ISREG(os.stat(config_path).st_mode):
+            raise ConfigError(f"configuration file {config_path} must be a regular file")
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        descriptor = os.open(config_path, flags)
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
+                raise ConfigError(f"configuration file {config_path} must be a regular file")
+            if info.st_size > MAX_CONFIG_BYTES:
+                raise ConfigError(
+                    f"configuration file {config_path} exceeds {MAX_CONFIG_BYTES} bytes"
+                )
+            # The descriptor is closed only in the finally block below.
+            with os.fdopen(descriptor, "rb", closefd=False) as handle:
+                # The file may grow after fstat; bound the actual read as well.
+                content = handle.read(MAX_CONFIG_BYTES + 1)
+            if len(content) > MAX_CONFIG_BYTES:
+                raise ConfigError(
+                    f"configuration file {config_path} exceeds {MAX_CONFIG_BYTES} bytes"
+                )
+        finally:
+            os.close(descriptor)
+        data = tomllib.loads(content.decode("utf-8"))
     except FileNotFoundError as exc:
         raise ConfigError(f"configuration file not found: {config_path}") from exc
     except OSError as exc:
@@ -158,6 +188,8 @@ def load_config_from_pyproject(path: Path | str) -> SlopscopeConfig:
         raise ConfigError(f"configuration file {config_path} must be UTF-8") from exc
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"invalid TOML in {config_path}: {exc}") from exc
+    except RecursionError as exc:
+        raise ConfigError(f"configuration file {config_path}: TOML nesting is too deep") from exc
 
     tool = data.get("tool", {})
     if not isinstance(tool, dict):
