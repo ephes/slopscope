@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
+import sys
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
@@ -16,6 +19,49 @@ from slopscope.report import (
     LanguageSummaryReport,
     SkippedProject,
 )
+
+
+def run_with_closed_stdout(*arguments: str) -> subprocess.CompletedProcess[str]:
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        return subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from slopscope import cli; sys.exit(cli.main(sys.argv[1:]))",
+                *arguments,
+            ],
+            stdout=write_end,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    finally:
+        os.close(write_end)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX pipes")
+@pytest.mark.parametrize("files", [1, 2000])
+def test_closed_stdout_pipe_ends_quietly(tmp_path: Path, files: int) -> None:
+    # The small report stays buffered until the final flush, the large one fails while writing.
+    for index in range(files):
+        directory = tmp_path / f"directory-{index}"
+        directory.mkdir()
+        (directory / "app.py").write_text("x = 1\n", encoding="utf-8")
+    completed = run_with_closed_stdout("--engine", "python", "--format", "json", str(tmp_path))
+
+    assert completed.stderr == ""
+    assert completed.returncode == 141
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX pipes")
+def test_help_on_closed_stdout_pipe_ends_quietly() -> None:
+    completed = run_with_closed_stdout("--help")
+
+    assert completed.stderr == ""
+    assert completed.returncode == 141
 
 
 def test_cli_smoke_with_cloc_engine(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -51,6 +51,8 @@ from slopscope.report import (
     SizeLimitsReport,
 )
 
+_BROKEN_PIPE_STATUS = 141  # 128 + SIGPIPE, as shells report a tool ended by a closed pipe.
+
 _SIZE_LIMITS_CONFLICTS = (
     ("composition", "--composition"),
     ("engine", "--engine"),
@@ -190,7 +192,17 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Console-script entry point."""
 
-    return run(argv=argv)
+    try:
+        try:
+            status = run(argv=argv)
+        finally:
+            # Flush here (also after ``--help``, which exits through SystemExit), where a
+            # reader that closed early, such as ``head``, can still be handled.
+            sys.stdout.flush()
+    except BrokenPipeError:
+        _discard_failed_display_stream(sys.stdout)
+        return _BROKEN_PIPE_STATUS
+    return status
 
 
 def run(

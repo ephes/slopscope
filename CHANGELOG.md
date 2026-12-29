@@ -12,6 +12,8 @@ any CLI, configuration, output, migration, or publishing compatibility details.
   left out files directly under `src/`; reports, profiles, composition, churn, and size-limits that use such a
   pattern now include them, so their counts can grow. Like `*` patterns, a relative `**` pattern can match below
   any directory at every depth.
+- End without a traceback and with exit code 141 when the reader of standard output closes early, for example
+  `slopscope --format json | head`. The exit code 2 after a published snapshot is unchanged.
 - Collect each lexical scope once in the composition analyzer and skip overload resolution in files that never
   name `overload`. On repositories with several hundred Python files, `--composition` takes about 40 to 65 percent less
   time and `--size-limits` about 45 to 55 percent less, with identical output.

@@ -351,6 +351,9 @@ Human-readable output defaults to `--format rich`. Rich is optional: when it is 
 back to the plain renderer. Use `--format plain` for deterministic dependency-free text, `--format json` for
 structured output, or `--no-color` to force colorless human-readable output.
 
+When the reader of standard output closes early, as in `slopscope --format json | head`, the command ends without a
+traceback and with exit code 141 (`128 + SIGPIPE`). After a published snapshot it exits 2 with a diagnostic instead.
+
 Human reports and diagnostics display nonprinting characters in repository paths, project/profile
 labels, unit names, and errors as visible escapes: `\n`, `\r`, `\t`, `\xHH`, `\uHHHH`, or
 `\UHHHHHHHH`. This includes ESC/OSC/CSI controls, C1 controls, Unicode directional controls and
