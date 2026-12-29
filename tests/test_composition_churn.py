@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from process_helpers import CHILD_SECONDS, assert_process_gone, wait_for_pid
 
 from slopscope import _capture, cli, composition_churn, fallback
 
@@ -278,13 +279,15 @@ def test_cli_churn_timeout_kills_children_without_retry(
 ) -> None:
     import sys
     import time
+    from types import SimpleNamespace
 
     wrapper = tmp_path / "slow-git"
     child_pid = tmp_path / "child.pid"
     calls = tmp_path / "calls"
     survived = tmp_path / "survived"
     child_code = (
-        f"import time; from pathlib import Path; time.sleep(1.8); Path({str(survived)!r}).touch()"
+        f"import time; from pathlib import Path; time.sleep({CHILD_SECONDS}); "
+        f"Path({str(survived)!r}).touch()"
     )
     wrapper.write_text(
         f"#!{sys.executable}\n"
@@ -299,7 +302,7 @@ def test_cli_churn_timeout_kills_children_without_retry(
         "    sys.exit(0)\n"
         f"child = subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
         f"with open({str(child_pid)!r}, 'w') as out: out.write(str(child.pid))\n"
-        "time.sleep(2.5)\n",
+        f"time.sleep({CHILD_SECONDS})\n",
         encoding="utf-8",
     )
     wrapper.chmod(0o700)
@@ -311,29 +314,41 @@ def test_cli_churn_timeout_kills_children_without_retry(
         return original_git(str(wrapper), path, arguments)
 
     monkeypatch.setattr(composition_churn, "_git", slow_git)
-    monkeypatch.setattr(composition_churn, "GIT_TIMEOUT_SECONDS", 1.0, raising=False)
+    monkeypatch.setattr(composition_churn, "GIT_TIMEOUT_SECONDS", 20.0)
+
+    budget_spent_at: float | None = None
+
+    def monotonic() -> float:
+        # The Git budget is spent once the hanging command has started its child, however
+        # long the synthetic commands need to start.
+        nonlocal budget_spent_at
+        if budget_spent_at is None and child_pid.exists() and child_pid.stat().st_size > 0:
+            budget_spent_at = time.monotonic()
+        return time.monotonic() + (0.0 if budget_spent_at is None else 20.0)
+
+    monkeypatch.setattr(_capture, "time", SimpleNamespace(monotonic=monotonic, sleep=time.sleep))
     write(tmp_path, "a.py", "x = 1\n")
     stdout, stderr = io.StringIO(), io.StringIO()
-    started = time.monotonic()
     result = cli.run(
         ["--composition", "--churn", "--format", "json", str(tmp_path)],
         stdout=stdout,
         stderr=stderr,
     )
-    elapsed = time.monotonic() - started
+    returned_at = time.monotonic()
 
     assert result == 0
-    assert elapsed < 2.4
+    # Neither the timeout nor the cleanup may wait on: nothing has to start any more.
+    assert budget_spent_at is not None and returned_at - budget_spent_at < 4
     report = json.loads(stdout.getvalue())
     assert report["churn"]["status"] == "skipped"
-    assert report["churn"]["reason"] == "git timed out after 1 seconds"
+    assert report["churn"]["reason"] == "git timed out after 20 seconds"
     assert "skipping churn: git timed out" in stderr.getvalue()
-    assert child_pid.exists()
-    time.sleep(2)
+    # The child was stopped: it neither lives on nor had the time to finish.
+    assert_process_gone(wait_for_pid(child_pid))
     assert not survived.exists()
-    assert sum(line.startswith("log ") for line in calls.read_text().splitlines()) == (
-        1 if stage == "log" else 0
-    )
+    commands = calls.read_text().splitlines()
+    assert len(commands) == {"inside": 1, "verify": 2, "log": 3}[stage]
+    assert sum(line.startswith("log ") for line in commands) == (1 if stage == "log" else 0)
 
 
 def test_unsupported_since_filter_retries_successfully(
@@ -446,6 +461,15 @@ def test_long_running_git_cleanup_never_closes_busy_pipes(
     monkeypatch.setattr(_capture, "os", SimpleNamespace(name=platform, killpg=Mock()))
     monkeypatch.setattr(subprocess, "Popen", Mock(return_value=process))
     monkeypatch.setattr(subprocess, "run", Mock())
+    join = threading.Thread.join
+    drain_seconds: list[float] = []
+
+    def shortened_join(self: threading.Thread, timeout: float | None = None) -> None:
+        assert timeout is not None, "the drain must stay bounded"
+        drain_seconds.append(timeout)
+        join(self, timeout / 20)
+
+    monkeypatch.setattr(threading.Thread, "join", shortened_join)
 
     try:
         with pytest.raises(subprocess.TimeoutExpired):
@@ -454,6 +478,8 @@ def test_long_running_git_cleanup_never_closes_busy_pipes(
         process.wait.assert_called_once_with(timeout=5)
         process.communicate.assert_not_called()
         assert not stdout.closed and not stderr.closed
+        assert len(drain_seconds) == 2 and 0 < drain_seconds[0] <= 1
+        assert 0 <= drain_seconds[1] <= drain_seconds[0]
     finally:
         release.set()
         assert stdout.finished.wait(2) and stderr.finished.wait(2)

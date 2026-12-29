@@ -530,7 +530,9 @@ def test_extension_reuses_member_tail_per_group(monkeypatch: pytest.MonkeyPatch)
         # Keep each iterator's backing list alive so separate copies have distinct identities.
         frame = comparisons.gi_frame
         assert frame is not None
-        (tail,) = get_referents(frame.f_locals[".0"])
+        # Python 3.15 passes the list itself; earlier versions pass its iterator.
+        source = frame.f_locals[".0"]
+        (tail,) = [source] if isinstance(source, list) else get_referents(source)
         compared_tails.append(tail)
         return any(comparisons)
 

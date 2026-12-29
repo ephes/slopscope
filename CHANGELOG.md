@@ -19,6 +19,8 @@ any CLI, configuration, output, migration, or publishing compatibility details.
   time and `--size-limits` about 45 to 55 percent less, with identical output.
 - Correct the README: the GitHub Actions workflow only runs when started manually. Note that cloc counts files
   with identical content once.
+- Make the test suite faster and independent of machine load: process and lock tests wait for the awaited
+  event instead of sleeping for a fixed time. Fix a duplicate-analysis test that always failed on Python 3.15.
 
 - Report TOML decoder depth exhaustion as a concise configuration error with exit code 2,
   preserving outputs and the process recursion limit.

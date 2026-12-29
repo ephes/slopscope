@@ -5,12 +5,19 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import signal
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from process_helpers import (
+    CHILD_SECONDS,
+    HANG_GUARD_SECONDS,
+    assert_process_gone,
+    wait_for_pid,
+)
 
 from slopscope import cli, cloc, fallback
 
@@ -234,18 +241,21 @@ def test_overflow_stops_descendant_retaining_pipes(
     import time
 
     ready, completed = tmp_path / "ready", tmp_path / "completed"
+    # Windows has no harmless existence probe: there a short-lived holder must not finish.
+    holder_seconds = CHILD_SECONDS if os.name == "posix" else 1
     holder = (
-        "import pathlib,sys,time; pathlib.Path(sys.argv[1]).touch(); "
-        "time.sleep(1); pathlib.Path(sys.argv[2]).touch()"
+        "import os,pathlib,sys,time; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); "
+        f"time.sleep({holder_seconds}); pathlib.Path(sys.argv[2]).touch()"
     )
     wrapper = (
         "import pathlib,subprocess,sys,time; "
         "subprocess.Popen([sys.executable, '-c', sys.argv[1], *sys.argv[2:]]); "
         "ready=pathlib.Path(sys.argv[2]); "
-        "deadline=time.monotonic()+5; "
-        "\nwhile not ready.exists() and time.monotonic()<deadline: time.sleep(0.01)\n"
-        "assert ready.exists(); "
-        f"sys.{channel}.buffer.write(b'x'*65537); sys.{channel}.buffer.flush(); time.sleep(5)"
+        f"deadline=time.monotonic()+{HANG_GUARD_SECONDS}; "
+        "\nwhile not (ready.exists() and ready.stat().st_size): "
+        "assert time.monotonic()<deadline; time.sleep(0.01)\n"
+        f"sys.{channel}.buffer.write(b'x'*65537); sys.{channel}.buffer.flush(); "
+        f"time.sleep({CHILD_SECONDS})"
     )
     popen = subprocess.Popen
     children: list[subprocess.Popen[bytes]] = []
@@ -272,8 +282,11 @@ def test_overflow_stops_descendant_retaining_pipes(
     assert children[0].poll() is not None
     assert children[0].stdout is not None and children[0].stdout.closed
     assert children[0].stderr is not None and children[0].stderr.closed
-    # A surviving holder would finish this bounded task; the tree must stop it first.
-    time.sleep(1.2)
+    # The tree must stop the holder before it finishes its bounded task.
+    if os.name == "posix":
+        assert_process_gone(wait_for_pid(ready))
+    else:
+        time.sleep(1.2)
     assert not completed.exists()
 
 

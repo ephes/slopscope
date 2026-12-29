@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,8 +18,24 @@ from slopscope.report import SizeLimitSettings
 
 
 def _mutate(root: Path, size: int, action: str, use_cli: bool | str, pipe: Connection) -> None:
+    import fcntl
+
+    original_flock = fcntl.flock
     original_load = size_limits.load_allowlist
-    paused = False
+    refused: set[Any] = set()
+    blocked = paused = False
+
+    def reported_flock(descriptor: Any, operation: int) -> None:
+        nonlocal blocked
+        try:
+            original_flock(descriptor, operation)
+        except BlockingIOError:
+            # Only a repeated attempt shows that the writer waits instead of going on unlocked.
+            if descriptor in refused and not blocked:
+                blocked = True
+                pipe.send("blocked")
+            refused.add(descriptor)
+            raise
 
     def paused_load(
         path: Path, *, destination: size_limits.AllowlistDestination | None = None
@@ -35,6 +52,7 @@ def _mutate(root: Path, size: int, action: str, use_cli: bool | str, pipe: Conne
     def measure(*args: object, **kwargs: object) -> tuple[size_limits.Units, tuple[()]]:
         return {"functions": {"src/app.py::big": size}, "classes": {}, "test_files": {}}, ()
 
+    fcntl.flock = reported_flock
     size_limits.load_allowlist = paused_load
     size_limits.measure = measure
     pipe.send("started")
@@ -115,10 +133,12 @@ def test_concurrent_mutations_revalidate_under_lock(
         assert first.poll(10)
         assert first.recv() == "loaded"
         with _worker(tmp_path, 90, action, use_cli) as (second, _):
-            # If serialization is removed, hold the second stale read until AFTER the first write.
-            stale_read = second.poll(0.5)
-            if stale_read:
-                assert second.recv() == "loaded"
+            # The second writer reports either that it waits or, if serialization is removed,
+            # a stale read: hold that one until AFTER the first write.
+            assert second.poll(10)
+            state = second.recv()
+            assert state in ("blocked", "loaded")
+            stale_read = state == "loaded"
             first.send("continue")
             assert first.poll(10)
             assert first.recv() == 0

@@ -609,9 +609,9 @@ def test_nested_class_method_scopes_are_visited_once_per_subtree() -> None:
         indent += "        "
     lines += [f"{indent}self.log = logging.getLogger(__name__)", f"{indent}self.log.info('x')"]
     tree = ast.parse("\n".join(lines) + "\n")
-    started = time.perf_counter()
+    started = time.process_time()  # CPU time: other processes must not count.
     scopes = _ScopedImports(tree)
-    assert time.perf_counter() - started < 2.0
+    assert time.process_time() - started < 2.0
     assert scopes.scopes
 
 

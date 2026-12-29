@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from process_helpers import CHILD_SECONDS
 
 from slopscope import _capture, cli, fallback
 from slopscope import composition_churn as churn
@@ -414,7 +415,7 @@ def test_one_byte_overflow_is_detected_before_child_timeout(
     popen = subprocess.Popen
     code = (
         f'import sys,time; sys.{channel}.buffer.write(b"x" * 65537); '
-        f"sys.{channel}.buffer.flush(); time.sleep(5)"
+        f"sys.{channel}.buffer.flush(); time.sleep({CHILD_SECONDS})"
     )
     monkeypatch.setattr(
         subprocess,
@@ -422,7 +423,8 @@ def test_one_byte_overflow_is_detected_before_child_timeout(
         lambda _command, **kwargs: popen([sys.executable, "-c", code], **kwargs),
     )
     monkeypatch.setattr(churn, "MAX_GIT_OUTPUT_BYTES", 65536)
-    monkeypatch.setattr(churn, "GIT_TIMEOUT_SECONDS", 0.5)
+    # The child outlives the regular Git timeout, so late detection raises TimeoutExpired.
+    assert churn.GIT_TIMEOUT_SECONDS < CHILD_SECONDS
     with pytest.raises(churn.GitCaptureError, match="output exceeded"):
         churn._git("git", tmp_path, ["log"])
 

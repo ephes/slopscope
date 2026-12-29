@@ -10,8 +10,15 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
+from process_helpers import (
+    CHILD_SECONDS,
+    HANG_GUARD_SECONDS,
+    assert_process_gone,
+    wait_for_pid,
+)
 
 from slopscope import _capture
 
@@ -124,7 +131,7 @@ def test_supervisor_sigterm_retires_owned_command(tmp_path: Path, command: str) 
         "import os,pathlib,signal,sys,time; "
         "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
         "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); "
-        "time.sleep(1.5); pathlib.Path(sys.argv[2]).touch(); time.sleep(30)"
+        f"time.sleep({CHILD_SECONDS}); pathlib.Path(sys.argv[2]).touch()"
     )
     wrapper.write_text(
         f"#!{sys.executable}\n"
@@ -133,7 +140,7 @@ def test_supervisor_sigterm_retires_owned_command(tmp_path: Path, command: str) 
         f"pathlib.Path({str(tmp_path / 'wrapper.pid')!r}).write_text(str(os.getpid()))\n"
         f"subprocess.Popen([sys.executable, '-c', {holder!r}, {str(ready)!r}, "
         f"{str(completed)!r}], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
-        "time.sleep(30)\n",
+        f"time.sleep({CHILD_SECONDS})\n",
         encoding="utf-8",
     )
     wrapper.chmod(0o700)
@@ -150,10 +157,7 @@ def test_supervisor_sigterm_retires_owned_command(tmp_path: Path, command: str) 
     )
     cleaned = False
     try:
-        deadline = time.monotonic() + 5
-        while not ready.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert ready.exists(), "synthetic child did not reach the capture barrier"
+        child_pid = wait_for_pid(ready)
         started = time.monotonic()
         supervisor.send_signal(signal.SIGTERM)  # Only the supervisor receives TERM.
         out, err = supervisor.communicate(timeout=7)
@@ -161,7 +165,7 @@ def test_supervisor_sigterm_retires_owned_command(tmp_path: Path, command: str) 
         assert time.monotonic() - started < 7
         with pytest.raises(ProcessLookupError):
             os.kill(int((tmp_path / "wrapper.pid").read_text()), 0)
-        time.sleep(1.7)
+        assert_process_gone(child_pid)
         assert not completed.exists(), "owned descendant survived supervisor termination"
         cleaned = True
     finally:
@@ -291,7 +295,11 @@ def test_kqueue_observes_exit_without_reaping(
         start_new_session=True,
     )
     if already_exited:
-        time.sleep(0.2)
+        deadline = time.monotonic() + HANG_GUARD_SECONDS
+        state = ["ps", "-o", "stat=", "-p", str(process.pid)]
+        while not subprocess.check_output(state).startswith(b"Z"):
+            assert time.monotonic() < deadline, "synthetic child did not exit"
+            time.sleep(0.01)
     waited = False
     wait = process.wait
     killpg = os.killpg
@@ -323,7 +331,27 @@ def test_kqueue_observes_exit_without_reaping(
 )
 def test_leader_only_group_skips_term_grace(monkeypatch: pytest.MonkeyPatch) -> None:
     import time
+    from types import SimpleNamespace
 
+    retiring = False
+    grace_waits: list[float] = []
+    retire_group = _capture._retire_group
+
+    def retire(*args: Any, **kwargs: Any) -> float | None:
+        nonlocal retiring
+        retiring = True
+        try:
+            return retire_group(*args, **kwargs)
+        finally:
+            retiring = False
+
+    def sleep(seconds: float) -> None:
+        if retiring:
+            grace_waits.append(seconds)
+        time.sleep(seconds)
+
+    monkeypatch.setattr(_capture, "_retire_group", retire)
+    monkeypatch.setattr(_capture, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
     monkeypatch.setattr(_capture, "_GROUP_TERM_SECONDS", 5.0)
     process = subprocess.Popen(
         [sys.executable, "-c", "pass"],
@@ -331,10 +359,9 @@ def test_leader_only_group_skips_term_grace(monkeypatch: pytest.MonkeyPatch) -> 
         stderr=subprocess.PIPE,
         start_new_session=True,
     )
-    started = time.monotonic()
     result = _capture.capture_process(process, timeout=10, max_bytes=100, label="synthetic")
     assert result.returncode == 0
-    assert time.monotonic() - started < 2.5
+    assert grace_waits == []
 
 
 @pytest.mark.skipif(
