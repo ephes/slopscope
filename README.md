@@ -80,6 +80,9 @@ uv add --dev --editable ../slopscope
 uv run slopscope
 ```
 
+`cloc` counts files with identical content only once and skips empty files, so its file totals can be lower than those
+of the Python engine.
+
 `cloc` is optional. With `--engine auto`, `slopscope` uses `cloc` when the binary is available on `PATH` and falls
 back to the pure-Python engine otherwise. Install `cloc` separately if you want `cloc` code-line semantics.
 
@@ -571,8 +574,8 @@ The same commands are available through the `justfile` as `just test`, `just lin
 `just typecheck`, and `just check`. Use `just loc` to dogfood the local `slopscope` package with the Python engine
 and Rich output from the development environment.
 
-GitHub Actions runs the same four checks (`.github/workflows/ci.yml`) on every push and pull request, against the
-locked dependencies on Python 3.11 and 3.13. The workflow also builds the wheel and sdist, installs each into a separate environment without Rich, and
+The GitHub Actions workflow (`.github/workflows/ci.yml`) only runs when started manually, so run the checks locally
+before pushing. It runs the same four checks against the locked dependencies on Python 3.11 and 3.13. The workflow also builds the wheel and sdist, installs each into a separate environment without Rich, and
 runs both published commands from a temporary directory against a synthetic Python fixture. It checks help
 and Python-engine JSON counts without importing the checkout. The provenance and JSON checks also
 run with Python optimization enabled, and a failed check names the artifact and check or command.

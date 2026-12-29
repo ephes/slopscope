@@ -17,6 +17,8 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 - Collect each lexical scope once in the composition analyzer and skip overload resolution in files that never
   name `overload`. On repositories with several hundred Python files, `--composition` takes about 40 to 65 percent less
   time and `--size-limits` about 45 to 55 percent less, with identical output.
+- Correct the README: the GitHub Actions workflow only runs when started manually. Note that cloc counts files
+  with identical content once.
 
 - Report TOML decoder depth exhaustion as a concise configuration error with exit code 2,
   preserving outputs and the process recursion limit.
