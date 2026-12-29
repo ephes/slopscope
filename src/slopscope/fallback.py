@@ -92,16 +92,19 @@ class CountingError(RuntimeError):
 
 @dataclass
 class DiscoverySkips:
-    """Nonregular and linked or uninspectable paths skipped during discovery."""
+    """Paths skipped during discovery: linked or uninspectable, nonregular, or not checked out."""
 
     linked_paths: set[Path] = field(default_factory=set)
     nonregular_paths: set[Path] = field(default_factory=set)
+    sparse_paths: set[Path] = field(default_factory=set)
 
     def reason(self, path: Path) -> str | None:
         if path in self.linked_paths or any(parent in self.linked_paths for parent in path.parents):
             return "source path is linked or uninspectable"
         if path in self.nonregular_paths:
             return "source path is not a regular file"
+        if path in self.sparse_paths:
+            return "source path is not checked out"
         return None
 
 
@@ -113,18 +116,23 @@ class GitLsFilesResult:
     stdout: bytes
 
 
-def build_git_ls_files_command(path: Path | str, executable: str = "git") -> list[str]:
-    """Build the git command used to discover tracked files under a path."""
+def build_git_ls_files_command(
+    path: Path | str, executable: str = "git", *, tagged: bool = False
+) -> list[str]:
+    """Build the git command used to discover tracked files, optionally with status tags."""
 
-    return [executable, "-C", str(path), "ls-files", "-z", "--", "."]
+    options = ["-t", "-z"] if tagged else ["-z"]
+    return [executable, "-C", str(path), "ls-files", *options, "--", "."]
 
 
-def run_git_ls_files(path: Path | str, executable: str = "git") -> GitLsFilesResult:
+def run_git_ls_files(
+    path: Path | str, executable: str = "git", *, tagged: bool = False
+) -> GitLsFilesResult:
     """Run bounded Git discovery; unavailable/nonzero Git permits filesystem fallback."""
 
     try:
         process = subprocess.Popen(
-            build_git_ls_files_command(path, executable=executable),
+            build_git_ls_files_command(path, executable=executable, tagged=tagged),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=hardened_git_env(),
@@ -148,8 +156,14 @@ def run_git_ls_files(path: Path | str, executable: str = "git") -> GitLsFilesRes
     return GitLsFilesResult(returncode=result.returncode, stdout=result.stdout)
 
 
-def parse_git_ls_files_output(output: bytes) -> list[Path]:
-    """Parse a bounded list of distinct relative paths from NUL-delimited Git output."""
+def parse_git_ls_files_output(
+    output: bytes, *, skip_worktree: set[Path] | None = None
+) -> list[Path]:
+    """Parse a bounded list of distinct relative paths from NUL-delimited Git output.
+
+    With ``skip_worktree``, every path carries a ``git ls-files -t`` status tag, and the paths
+    that Git leaves out of the working tree (tag ``S``) are added to that set.
+    """
 
     if output and not output.endswith(b"\0"):
         raise GitDiscoveryError("Git file discovery output is missing its final NUL")
@@ -162,6 +176,9 @@ def parse_git_ls_files_output(output: bytes) -> list[Path]:
         end = output.index(b"\0", start)
         part = output[start:end]
         start = end + 1
+        tag = b""
+        if skip_worktree is not None:
+            tag, _, part = part.partition(b" ")
         if not part or part in seen:
             continue
         if len(paths) >= MAX_GIT_DISCOVERY_PATHS:
@@ -169,7 +186,10 @@ def parse_git_ls_files_output(output: bytes) -> list[Path]:
                 f"Git file discovery tracked path limit exceeded ({MAX_GIT_DISCOVERY_PATHS})"
             )
         seen.add(part)
-        paths.append(Path(os.fsdecode(part)))
+        path = Path(os.fsdecode(part))
+        paths.append(path)
+        if skip_worktree is not None and tag == b"S":
+            skip_worktree.add(path)
     return paths
 
 
@@ -185,11 +205,13 @@ def discover_files(
     root = Path(path)
     excluded_paths_tuple = tuple(excluded_paths)
     excluded_patterns = compile_excluded_paths(excluded_paths_tuple)
-    git_result = run_git_ls_files(root)
+    # Status tags are only needed to explain skipped paths.
+    skip_worktree: set[Path] | None = None if skips is None else set()
+    git_result = run_git_ls_files(root) if skips is None else run_git_ls_files(root, tagged=True)
     tracked = git_result.returncode == 0
     if tracked:
         try:
-            candidates = parse_git_ls_files_output(git_result.stdout)
+            candidates = parse_git_ls_files_output(git_result.stdout, skip_worktree=skip_worktree)
         except GitDiscoveryError as exc:
             raise GitDiscoveryError(f"{exc}: {root}") from exc
     else:
@@ -207,6 +229,14 @@ def discover_files(
             if skips is not None:
                 skips.linked_paths.add(candidate)
             continue
+        # Git can also flag a path that is present; that one is measured normally.
+        if (
+            skips is not None
+            and skip_worktree
+            and candidate in skip_worktree
+            and not os.path.lexists(root / candidate)
+        ):
+            skips.sparse_paths.add(candidate)
         files.append(candidate)
     return files
 

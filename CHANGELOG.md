@@ -8,6 +8,9 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Keep size-limits allowlist entries for tracked files outside a sparse checkout. `--update-allowlist` dropped them as
+  missing, so a later full checkout reported unchanged units as new over their limit. The report now lists them as
+  out of scope with the reason `source path is not checked out`. Deleted files still become stale.
 - Count files with non-ASCII paths with the cloc engine. Git quoted names such as `größe.py`, and cloc then skipped
   them silently, so reports and profiles were too low. Totals of repositories with such paths can grow.
   A tracked name that is not valid in the locale encoding can now end the cloc engine with exit code 2 instead of being

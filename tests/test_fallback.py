@@ -45,6 +45,16 @@ def test_parse_git_ls_files_output_returns_relative_paths() -> None:
     ]
 
 
+def test_parse_tagged_git_ls_files_output_collects_skip_worktree_paths() -> None:
+    output = b"H a.py\0S b c.py\0M d.py\0M d.py\0"
+    skip_worktree: set[Path] = set()
+
+    paths = fallback.parse_git_ls_files_output(output, skip_worktree=skip_worktree)
+
+    assert paths == [Path("a.py"), Path("b c.py"), Path("d.py")]
+    assert skip_worktree == {Path("b c.py")}
+
+
 def test_run_git_ls_files_returns_nonzero_result_when_git_cannot_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

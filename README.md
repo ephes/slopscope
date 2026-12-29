@@ -534,7 +534,8 @@ or skipped source paths. It exits 0 by default.
 With `--strict`, new or grown offenders cause exit code 1. `--seed-allowlist` writes the
 first allowlist, and `--update-allowlist` lowers recorded sizes and drops stale entries in the
 selected paths without ever adding or raising one. Entries outside the scan scope keep their recorded
-sizes, including when discovery skips a source path because it is a symlink or a nonregular file.
+sizes, including when discovery skips a source path because it is a symlink, a nonregular file, or a
+tracked file outside a sparse checkout.
 When a source fails analysis, its entries are excluded from stale reporting, including when
 the filename contains `::`. Allowlist and composition baseline JSON reject duplicate object keys at every
 nesting level, including duplicates with identical values. Refused inputs leave existing outputs unchanged.

@@ -290,7 +290,9 @@ def test_update_preserves_unadmitted_source_ceilings(
         subprocess.run(["git", "-C", str(root), "add", "--", path, removed], check=True)
     else:
         monkeypatch.setattr(
-            fallback, "run_git_ls_files", lambda _: fallback.GitLsFilesResult(1, b"")
+            fallback,
+            "run_git_ls_files",
+            lambda _, tagged=False: fallback.GitLsFilesResult(1, b""),
         )
 
     args = ["--size-limits", "--format", "json", str(root)]
@@ -350,6 +352,70 @@ def test_update_preserves_unadmitted_source_ceilings(
     report = json.loads(stdout)
     assert report["out_of_scope"] == report["over_limit"] == []
     assert {e["key"] for e in report["grown"]} == {f"{path}::Sample", path}
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="Git fixture requires git")
+@pytest.mark.parametrize("sparse_index", [False, True], ids=["full-index", "sparse-index"])
+def test_update_preserves_sparse_checkout_ceilings(tmp_path: Path, sparse_index: bool) -> None:
+    def git(*args: str) -> None:
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+        subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
+
+    root = tmp_path / "repo"
+    source = "def large():\n" + "    x = 1\n" * 5
+    kept = "a/kept.py"
+    partial = "a/partial.py"
+    deleted = "a/deleted.py"
+    untracked = "b/untracked.py"
+    hidden = "b/tests/test_hidden.py"
+    write(root, "pyproject.toml", CONFIG)
+    for path in (kept, partial, deleted, untracked, hidden):
+        write(root, path, source)
+    git("init", "-q")
+    git("add", "--", "pyproject.toml", "a", "b")
+    git("commit", "-q", "-m", "Add sources")
+
+    args = ["--size-limits", "--format", "json", str(root)]
+    assert run_cli([*args, "--seed-allowlist"])[0] == 0
+    # A file removed from the repository is gone, even outside the sparse checkout.
+    git("rm", "-q", "--cached", "--", untracked)
+    git("commit", "-q", "-m", "Remove one source")
+    (root / untracked).unlink()
+    git("sparse-checkout", "init", "--cone")
+    if sparse_index:
+        git("config", "index.sparse", "true")
+    git("sparse-checkout", "set", "a")
+    assert not (root / hidden).exists()
+    (root / deleted).unlink()
+    # A checked-out file is measured whatever its index flag says.
+    git("update-index", "--skip-worktree", partial)
+    write(root, partial, "small = 1\n")
+
+    dropped = [(f"{path}::large", "missing") for path in (deleted, partial, untracked)]
+    preserved = {
+        ("functions", f"{hidden}::large", "source path is not checked out"),
+        ("test_files", hidden, "source path is not checked out"),
+    }
+    code, stdout, stderr = run_cli([*args, "--strict"])
+    assert (code, stderr) == (0, "")
+    report = json.loads(stdout)
+    assert [(e["key"], e["reason"]) for e in report["stale"]] == dropped
+    assert {(e["kind"], e["key"], e["reason"]) for e in report["out_of_scope"]} == preserved
+
+    code, stdout, stderr = run_cli([*args, "--update-allowlist"])
+    assert (code, stderr) == (0, "")
+    report = json.loads(stdout)
+    assert [(e["key"], e["reason"]) for e in report["dropped"]] == dropped
+    assert {(e["kind"], e["key"], e["reason"]) for e in report["out_of_scope"]} == preserved
+    allowlist = json.loads((root / "size-limits.json").read_bytes())
+    assert allowlist["functions"] == {f"{kept}::large": 6, f"{hidden}::large": 6}
+    assert allowlist["test_files"] == {hidden: 6}
+
+    git("sparse-checkout", "disable")
+    code, stdout, stderr = run_cli([*args, "--strict"])
+    assert (code, stderr) == (0, "")
+    report = json.loads(stdout)
+    assert report["over_limit"] == report["stale"] == report["out_of_scope"] == []
 
 
 def test_default_limits_apply_without_config(tmp_path: Path) -> None:
