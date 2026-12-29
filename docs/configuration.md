@@ -70,7 +70,9 @@ Supported top-level fields in this phase:
 - `include_languages`: array of language names to keep
 - `exclude_languages`: array of language names to remove
 - `exclude_dirs`: array of directory names or relative path prefixes to exclude
-- `include_globs`: array of relative path globs for file selection in both engines
+- `include_globs`: array of relative path globs for file selection in both engines. A `**` segment spans zero or
+  more directories, so `src/**/*.py` selects `src/app.py` as well as `src/pkg/app.py`. A
+  relative pattern can match below any directory: this one also selects `examples/src/app.py`
 - `source_dirs`: array of source directory paths
 - `test_dirs`: array of test directory paths matched against parent directory components. Test filename patterns
   such as `test_*.py` still apply independently.

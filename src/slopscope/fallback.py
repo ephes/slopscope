@@ -9,6 +9,8 @@ import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
+from itertools import accumulate
+from operator import or_
 from pathlib import Path
 
 from slopscope._capture import CaptureError, capture_process
@@ -279,8 +281,35 @@ def matches_include_globs(path: Path | str, include_globs: Iterable[str]) -> boo
     relative_path = Path(path)
     path_text = relative_path.as_posix()
     return any(
-        relative_path.match(pattern) or fnmatch(path_text, pattern) for pattern in include_globs
+        relative_path.match(pattern)
+        or fnmatch(path_text, pattern)
+        or ("**" in pattern and _matches_recursive_glob(relative_path.parts, pattern))
+        for pattern in include_globs
     )
+
+
+def _matches_recursive_glob(parts: tuple[str, ...], pattern: str) -> bool:
+    """Match like ``Path.match``, with ``**`` segments spanning zero or more directories.
+
+    ``Path.match`` (before Python 3.13's ``full_match``) and ``fnmatch`` need at least one
+    directory for ``**/``, so ``src/**/*.py`` would miss ``src/app.py``.
+    """
+
+    # matched[n]: whether the pattern segments so far match path parts ending at part n. Like
+    # ``Path.match``, a relative pattern may start below any directory.
+    matched = [True] * (len(parts) + 1)
+    for segment in Path(pattern).parts:
+        if segment == "**":
+            matched = list(accumulate(matched, or_))
+        else:
+            matched = [
+                False,
+                *(
+                    before and fnmatch(part, segment)
+                    for before, part in zip(matched, parts, strict=False)
+                ),
+            ]
+    return matched[-1]
 
 
 def _has_source_symlink(root: Path, relative_path: Path) -> bool:

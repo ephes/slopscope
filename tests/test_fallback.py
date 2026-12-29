@@ -137,6 +137,30 @@ def test_discover_files_filters_include_globs(
     ]
 
 
+@pytest.mark.parametrize(
+    ("pattern", "path", "expected"),
+    [
+        ("src/**/*.py", "src/app.py", True),
+        ("src/**/*.py", "src/pkg/sub/app.py", True),
+        ("src/**/*.py", "src/app.pyi", False),
+        ("src/**/*.py", "tests/app.py", False),
+        ("./src/**/*.py", "src/app.py", True),
+        ("/src/**/*.py", "src/app.py", False),
+        ("a/**/b/**/c.py", "a/b/c.py", True),
+        ("a/**/b/**/c.py", "a/x/b/y/z/c.py", True),
+        ("a/**/b/**/c.py", "a/x/c.py", False),
+        ("roles/**/tasks/*.yml", "roles/tasks/main.yml", True),
+        ("roles/**/tasks/*.yml", "infra/roles/tasks/main.yml", True),
+        ("roles/**/tasks/*.yml", "infra/roles/tasks/main.yml.orig", False),
+        ("**/*.py", "app.py", True),
+    ],
+)
+def test_recursive_include_glob_spans_zero_or_more_directories(
+    pattern: str, path: str, expected: bool
+) -> None:
+    assert fallback.matches_include_globs(path, (pattern,)) is expected
+
+
 def test_discover_files_falls_back_to_filesystem_when_git_fails(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
