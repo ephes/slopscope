@@ -6,15 +6,57 @@ import ast
 import sys
 import textwrap
 from collections import Counter
+from collections.abc import Sequence
 
 import pytest
 
-from slopscope import composition
+from slopscope import composition, composition_semantics
 from slopscope.composition_semantics import ImportMap, _ScopedImports
 
 
 def analyze(source: str, *, test_file: bool = False) -> composition.FileAnalysis:
     return composition.analyze_source(textwrap.dedent(source).lstrip("\n"), test_file=test_file)
+
+
+def test_each_scope_body_is_collected_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    bodies: list[Sequence[ast.AST]] = []
+    collect = composition_semantics._scope_nodes
+
+    def counted(body: Sequence[ast.AST], *, function_scope: bool = False) -> list[ast.AST]:
+        bodies.append(body)
+        return collect(body, function_scope=function_scope)
+
+    monkeypatch.setattr(composition_semantics, "_scope_nodes", counted)
+    analyze(
+        """
+        import logging
+
+        class Service:
+            def __init__(self):
+                self.log = logging.getLogger("service")
+
+            def run(self):
+                def nested():
+                    self.log.info("run")
+                nested()
+        """
+    )
+
+    # Module, class, two methods, and the nested function.
+    assert len(bodies) == 5
+    assert len({id(body) for body in bodies}) == 5
+
+
+def test_overload_spelled_with_compatibility_characters_is_recognized() -> None:
+    result = analyze(
+        """
+        from typing import \uff4fverload
+
+        @\uff4fverload
+        def stub(): ...
+        """
+    )
+    assert next(f for f in result.functions if f.name == "stub").overload
 
 
 @pytest.mark.parametrize(

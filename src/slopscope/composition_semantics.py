@@ -13,6 +13,7 @@ import tokenize
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from slopscope.report import (
     COMPOSITION_MARKERS,
@@ -104,6 +105,26 @@ UNITTEST_SETUP_METHODS = frozenset(
 _FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef)
 _TYPE_ALIAS = getattr(ast, "TypeAlias", None)
 _TYPE_ALIAS_TYPES = (_TYPE_ALIAS,) if _TYPE_ALIAS is not None else ()
+_IMPORT_TYPES = (ast.Import, ast.ImportFrom)
+_COMPREHENSION_TYPES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+_HEADER_TYPES = (*_FUNCTION_TYPES, ast.ClassDef, ast.Lambda, *_TYPE_ALIAS_TYPES)
+_CHILD_SCOPE_TYPES = (*_HEADER_TYPES, *_COMPREHENSION_TYPES)
+_REFERENCE_TYPES = (ast.Name, ast.Attribute)
+_WRITE_CONTEXTS = (ast.Store, ast.Del)
+# Every node type that the binding rules below inspect, besides written names and attributes.
+_BINDING_TYPES = (
+    *_FUNCTION_TYPES,
+    ast.ClassDef,
+    *_IMPORT_TYPES,
+    ast.Assign,
+    ast.AnnAssign,
+    ast.Global,
+    ast.Nonlocal,
+    ast.ExceptHandler,
+    ast.MatchAs,
+    ast.MatchStar,
+    ast.MatchMapping,
+)
 
 
 @dataclass(frozen=True)
@@ -285,6 +306,8 @@ def _scope_nodes(body: Sequence[ast.AST], *, function_scope: bool = False) -> li
     while pending:
         node = pending.pop()
         nodes.append(node)
+        if isinstance(node, (ast.Name, ast.Constant)):
+            continue
         if (
             isinstance(node, ast.AnnAssign)
             and node.value is None
@@ -295,9 +318,11 @@ def _scope_nodes(body: Sequence[ast.AST], *, function_scope: bool = False) -> li
             # function annotations instead declare a lexical local.
             pending.append(node.annotation)
             continue
-        if isinstance(node, (*_FUNCTION_TYPES, ast.ClassDef, ast.Lambda, *_TYPE_ALIAS_TYPES)):
+        if not isinstance(node, _CHILD_SCOPE_TYPES):
+            pending.extend(ast.iter_child_nodes(node))
+        elif isinstance(node, _HEADER_TYPES):
             pending.extend(_definition_header(node))
-        if isinstance(node, ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp):
+        elif isinstance(node, _COMPREHENSION_TYPES):
             # Only the outer iterable executes in this scope. Iteration targets stay
             # in the child, but assignment expressions bind in the containing scope.
             pending.append(node.generators[0].iter)
@@ -314,21 +339,27 @@ def _scope_nodes(body: Sequence[ast.AST], *, function_scope: bool = False) -> li
                     )
                 else:
                     expressions.extend(ast.iter_child_nodes(expression))
-        if not isinstance(
-            node,
-            (
-                *_FUNCTION_TYPES,
-                ast.ClassDef,
-                ast.Lambda,
-                ast.ListComp,
-                ast.SetComp,
-                ast.DictComp,
-                ast.GeneratorExp,
-                *_TYPE_ALIAS_TYPES,
-            ),
-        ):
-            pending.extend(ast.iter_child_nodes(node))
     return nodes
+
+
+class _Scope(NamedTuple):
+    """One lexical scope's nodes, and the few of them that can bind a name."""
+
+    nodes: list[ast.AST]
+    binding: list[ast.AST]
+
+
+def _collect_scope(body: Sequence[ast.AST], *, function_scope: bool = False) -> _Scope:
+    nodes = _scope_nodes(body, function_scope=function_scope)
+    return _Scope(
+        nodes,
+        [
+            node
+            for node in nodes
+            if isinstance(node, _BINDING_TYPES)
+            or (isinstance(node, _REFERENCE_TYPES) and isinstance(node.ctx, _WRITE_CONTEXTS))
+        ],
+    )
 
 
 def _argument_names(arguments: ast.arguments) -> set[str]:
@@ -417,7 +448,7 @@ def overload_functions(tree: ast.Module) -> frozenset[int]:
         *,
         class_scope: bool = False,
     ) -> None:
-        nodes = _scope_nodes(body, function_scope=arguments is not None)
+        nodes = _collect_scope(body, function_scope=arguments is not None).binding
         bindings = _scope_bindings(nodes, inherited, arguments)
         for node in nodes:
             if isinstance(node, _FUNCTION_TYPES):
@@ -466,7 +497,19 @@ class _ScopedImports(ImportMap):
     def __init__(self, tree: ast.Module) -> None:
         super().__init__(())
         self.scopes: dict[int, ImportMap] = {}
+        # Class and method bodies are needed several times. The tree keeps the body lists
+        # alive while this runs, so their identities are stable keys.
+        self._collected: dict[tuple[int, bool], _Scope] = {}
         self._visit(tree.body, ImportMap(()))
+        self._collected.clear()
+
+    def _scope(self, body: Sequence[ast.stmt], *, function_scope: bool = False) -> _Scope:
+        key = (id(body), function_scope)
+        scope = self._collected.get(key)
+        if scope is None:
+            scope = _collect_scope(body, function_scope=function_scope)
+            self._collected[key] = scope
+        return scope
 
     def resolve(self, node: ast.AST) -> frozenset[str]:
         bindings = self.scopes.get(id(node))
@@ -560,7 +603,8 @@ class _ScopedImports(ImportMap):
         fields: dict[str, set[str]] | None = None,
         shallow: bool = False,
     ) -> None:
-        nodes = _scope_nodes(body, function_scope=arguments is not None)
+        scope = self._scope(body, function_scope=arguments is not None)
+        nodes = scope.binding
         bindings = _scope_bindings(nodes, inherited, arguments)
         # Tags refuse every ambiguous import and declared cross-scope mutation.
         ambiguous = {name for name, values in bindings.names.items() if len(values) != 1}
@@ -633,7 +677,7 @@ class _ScopedImports(ImportMap):
                 bindings.names[name] = {"<logging.Logger>"}
         # Lambda bodies and comprehensions in a class body skip the class namespace.
         enclosing = inherited if class_scope else None
-        for node in nodes:
+        for node in scope.nodes:
             self.scopes[id(node)] = bindings
         if shallow:
             # Only this scope's own bindings are needed (to gather class fields);
@@ -655,13 +699,15 @@ class _ScopedImports(ImportMap):
                 self._visit(node.body, outer, class_scope=True)
                 # Gather instance fields from this class's direct methods only. A field with
                 # any non-logger write is ambiguous. Do not share fields with other classes.
-                methods = [n for n in _scope_nodes(node.body) if isinstance(n, _FUNCTION_TYPES)]
+                methods = [
+                    n for n in self._scope(node.body).binding if isinstance(n, _FUNCTION_TYPES)
+                ]
                 field_values: dict[str, list[bool]] = {}
                 for method in methods:
                     receiver = _instance_receiver(method)
                     if receiver is None:
                         continue
-                    method_nodes = _scope_nodes(method.body, function_scope=True)
+                    method_nodes = self._scope(method.body, function_scope=True).binding
                     receiver_rebound = receiver in _rebound_names(method_nodes)
                     for child in method_nodes:
                         if isinstance(child, ast.Attribute) and isinstance(

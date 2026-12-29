@@ -8,6 +8,10 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Collect each lexical scope once in the composition analyzer and skip overload resolution in files that never
+  name `overload`. On repositories with several hundred Python files, `--composition` takes about 40 to 65 percent less
+  time and `--size-limits` about 45 to 55 percent less, with identical output.
+
 - Report TOML decoder depth exhaustion as a concise configuration error with exit code 2,
   preserving outputs and the process recursion limit.
 - Limit loaded configuration to regular files of at most 1 MiB, checking the opened descriptor

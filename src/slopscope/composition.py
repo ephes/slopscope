@@ -16,6 +16,7 @@ import platform
 import re
 import stat
 import tokenize
+import unicodedata
 import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -196,7 +197,12 @@ def analyze_source(
         except (tokenize.TokenError, SyntaxError) as exc:
             raise CompositionAnalysisError(f"tokenize error: {exc}") from exc
 
-        classifier = _LineClassifier(lines, composition_semantics.overload_functions(tree))
+        # Only a file that spells the name can use typing.overload. Python normalizes
+        # identifiers with NFKC, so look for the name in the normalized text.
+        overloads: frozenset[int] = frozenset()
+        if "overload" in unicodedata.normalize("NFKC", source):
+            overloads = composition_semantics.overload_functions(tree)
+        classifier = _LineClassifier(lines, overloads)
         classifier.mark_blank_and_comment_lines(tokens)
         classifier.visit_body(tree.body, allow_docstring=True)
         analysis = classifier.result(
