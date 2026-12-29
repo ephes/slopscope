@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
 import tomllib
@@ -62,6 +64,64 @@ def test_help_on_closed_stdout_pipe_ends_quietly() -> None:
 
     assert completed.stderr == ""
     assert completed.returncode == 141
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
+def test_interrupt_ends_without_traceback_and_by_signal() -> None:
+    program = (
+        "import sys; from slopscope import cli\n"
+        "def interrupted(argv=None):\n"
+        "    error = KeyboardInterrupt()\n"
+        "    error.add_note('retained backup size-limits.json.backup')\n"
+        "    raise error\n"
+        "cli.run = interrupted; sys.exit(cli.main([]))"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True, timeout=60, check=False
+    )
+
+    assert completed.stdout == ""
+    assert completed.stderr == (
+        "slopscope: interrupted\nslopscope: retained backup size-limits.json.backup\n"
+    )
+    assert completed.returncode == -signal.SIGINT
+
+
+class _Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("mode", [[], ["--composition"], ["--size-limits"]])
+@pytest.mark.parametrize(("columns", "expected"), [("40", 80), ("80", 80), ("90", 90)])
+def test_rich_tables_fit_the_terminal_and_keep_full_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: list[str],
+    columns: str,
+    expected: int,
+) -> None:
+    pytest.importorskip("rich")
+    monkeypatch.setenv("COLUMNS", columns)
+    package = "package_" * 12 + "end"
+    source = tmp_path / "src" / package / "module.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("def long():\n" + "    x = 1\n" * 200, encoding="utf-8")
+    arguments = [*(mode or ["--engine", "python"]), str(tmp_path)]
+
+    def tables(stream: io.StringIO) -> list[str]:
+        assert cli.run(arguments, stdout=stream, stderr=io.StringIO()) == 0
+        text = re.sub(r"\x1b\[[0-9;]*m", "", stream.getvalue())
+        return [line for line in text.splitlines() if line.startswith(("┏", "│", "└"))]
+
+    narrow = tables(_Terminal())
+    assert max(map(len, narrow)) == expected
+    names = "".join(line[1:].partition("│")[0].strip() for line in narrow)
+    if mode == ["--size-limits"]:
+        names = "".join(line.rstrip("│").rpartition("│")[2].strip() for line in narrow)
+    assert package in names
+    # Files and pipes keep the fixed width, whatever COLUMNS says.
+    assert max(map(len, tables(io.StringIO()))) == (120 if mode else 100)
 
 
 def test_cli_smoke_with_cloc_engine(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1114,6 +1174,38 @@ def test_cli_fails_when_cloc_returns_no_usable_rows(monkeypatch: pytest.MonkeyPa
     assert exit_code == 1
     assert stdout.getvalue() == ""
     assert "no usable file rows" in stderr.getvalue()
+    assert "tracked by Git" in stderr.getvalue()
+    assert "--engine python" in stderr.getvalue()
+
+
+@pytest.mark.parametrize("arguments", [[], ["--project", "app"]])
+def test_cli_top_requires_profile(
+    tmp_path: Path, arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = cli.run(["--top", "3", "--engine", "python", *arguments, str(tmp_path)])
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert captured.out == ""
+    assert captured.err == "slopscope: --top requires --profile\n"
+
+
+def test_cloc_profile_refuses_an_empty_capture_instead_of_printing_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[[tool.slopscope.profiles]]\nname = "py"\ninclude_languages = ["Python"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("slopscope.cloc.is_cloc_available", lambda: True)
+    monkeypatch.setattr("slopscope.cloc.run_file_summary", lambda _path: cloc.ClocResult(0, "", ""))
+
+    exit_code = cli.run(["--profile", "py", "--total-only", str(tmp_path)])
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert "cloc returned no usable file rows" in captured.err
 
 
 def test_language_summary_rendering_uses_report_rows() -> None:

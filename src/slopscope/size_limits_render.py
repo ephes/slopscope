@@ -7,7 +7,7 @@ import json
 from typing import Any
 
 from slopscope._display import display_text
-from slopscope.render import OutputFormat, _load_rich
+from slopscope.render import OutputFormat, _load_rich, _rich_width
 from slopscope.report import (
     SIZE_LIMIT_KINDS,
     CompositionFailure,
@@ -34,6 +34,7 @@ def render_size_limits_report(
     *,
     output_format: OutputFormat,
     color: bool = True,
+    terminal_width: int | None = None,
 ) -> str:
     """Render a size-limits report in the selected output format."""
 
@@ -41,7 +42,7 @@ def render_size_limits_report(
         return render_size_limits_json(report)
     if output_format == "plain":
         return render_size_limits_plain(report)
-    return render_size_limits_rich(report, color=color)
+    return render_size_limits_rich(report, color=color, terminal_width=terminal_width)
 
 
 def render_size_limits_json(report: RenderableSizeLimitsReport) -> str:
@@ -320,7 +321,9 @@ def render_size_limits_plain(report: RenderableSizeLimitsReport) -> str:
     return "\n".join(lines)
 
 
-def render_size_limits_rich(report: RenderableSizeLimitsReport, *, color: bool = True) -> str:
+def render_size_limits_rich(
+    report: RenderableSizeLimitsReport, *, color: bool = True, terminal_width: int | None = None
+) -> str:
     """Render with Rich when available, otherwise fall back to plain text."""
 
     if not color:
@@ -335,7 +338,7 @@ def render_size_limits_rich(report: RenderableSizeLimitsReport, *, color: bool =
         file=buffer,
         force_terminal=True,
         color_system="standard",
-        width=120,
+        width=_rich_width(120, terminal_width),
         legacy_windows=False,
         # Repository labels and diagnostics are literal; styles are supplied explicitly.
         markup=False,
@@ -376,7 +379,7 @@ def _print_rich_report(
         table = table_class(title=title, title_style="bold red" if failing else "bold blue")
         for index, column in enumerate(columns):
             if index == len(columns) - 1:
-                table.add_column(column, style="cyan")
+                table.add_column(column, style="cyan", overflow="fold")
             elif index == 0:
                 table.add_column(column)
             else:
@@ -391,7 +394,7 @@ def _print_rich_report(
         table = table_class(
             title="Failures (units in these files were not measured)", title_style="bold red"
         )
-        table.add_column("Path", style="cyan")
+        table.add_column("Path", style="cyan", overflow="fold")
         table.add_column("Error")
         for failure in report.failures:
             table.add_row(display_text(failure.path), display_text(failure.error))

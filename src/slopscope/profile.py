@@ -143,8 +143,11 @@ def _build_profile_file_rows(
         message = result.stderr.strip() or "cloc file summary failed without stderr output"
         raise ProfileCountError(message, returncode=result.returncode)
 
+    file_rows = cloc.parse_file_summary_csv(result.stdout, root=path)
+    if not file_rows:
+        raise ProfileCountError(cloc.no_file_rows_message(path), returncode=1)
     return _filter_cloc_file_rows(
-        cloc.parse_file_summary_csv(result.stdout, root=path),
+        file_rows,
         path=path,
         slopscope_config=slopscope_config,
         selected_profile=selected_profile,

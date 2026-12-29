@@ -19,6 +19,9 @@ from slopscope.report import FileRow, LanguageRow
 CLOC_TIMEOUT_SECONDS = 30
 MAX_CLOC_OUTPUT_BYTES = 16 * 1024 * 1024
 MAX_CLOC_CSV_ROWS = MAX_DISCOVERY_FILES
+# cloc never quotes file names, so with the default delimiter a comma in a name splits the row.
+CSV_DELIMITER = "\x1f"
+_CSV_ARGUMENTS = ("--csv", f"--csv-delimiter={CSV_DELIMITER}", "--quiet")
 
 
 @dataclass(frozen=True)
@@ -39,13 +42,13 @@ def is_cloc_available(executable: str = "cloc") -> bool:
 def build_language_summary_command(path: Path | str, executable: str = "cloc") -> list[str]:
     """Build argv with an absolute root operand, including option-like directory names."""
 
-    return [executable, str(Path(path).resolve()), "--vcs=git", "--csv", "--quiet"]
+    return [executable, str(Path(path).resolve()), "--vcs=git", *_CSV_ARGUMENTS]
 
 
 def build_file_summary_command(path: Path | str, executable: str = "cloc") -> list[str]:
     """Build file-summary argv; absolute roots also anchor emitted file identities."""
 
-    return [executable, str(Path(path).resolve()), "--vcs=git", "--by-file", "--csv", "--quiet"]
+    return [executable, str(Path(path).resolve()), "--vcs=git", "--by-file", *_CSV_ARGUMENTS]
 
 
 def run_command(command: Sequence[str]) -> ClocResult:
@@ -74,7 +77,12 @@ def run_command(command: Sequence[str]) -> ClocResult:
     try:
         stdout = io.TextIOWrapper(io.BytesIO(result.stdout), encoding=encoding, newline="").read()
     except UnicodeDecodeError:
-        return ClocResult(2, "", "slopscope: could not decode cloc output with the locale encoding")
+        return ClocResult(
+            2,
+            "",
+            "slopscope: could not decode cloc output with the locale encoding; "
+            "use a matching locale or --engine python",
+        )
     stderr = io.TextIOWrapper(io.BytesIO(result.stderr), encoding=encoding, errors="replace").read()
     return ClocResult(result.returncode, stdout, stderr)
 
@@ -91,12 +99,24 @@ def run_file_summary(path: Path | str, executable: str = "cloc") -> ClocResult:
     return run_command(build_file_summary_command(path, executable=executable))
 
 
+def no_file_rows_message(path: Path | str) -> str:
+    """Explain an empty file report, which cloc returns with a successful status."""
+
+    return (
+        f"slopscope: cloc returned no usable file rows for {path}: it found no known file types "
+        "among the files tracked by Git; add new files with 'git add', "
+        "or use --engine python outside a Git repository"
+    )
+
+
 class ClocParseError(ValueError):
     """A successful cloc process returned an unusable CSV report."""
 
 
 def _csv_rows(output: str) -> Iterator[dict[str, str | None]]:
-    reader = csv.DictReader(io.StringIO(output, newline=""), strict=True)
+    header = output.partition("\n")[0]
+    delimiter = CSV_DELIMITER if CSV_DELIMITER in header else ","
+    reader = csv.DictReader(io.StringIO(output, newline=""), strict=True, delimiter=delimiter)
     try:
         headers = reader.fieldnames
         if headers is not None:

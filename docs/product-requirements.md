@@ -95,7 +95,7 @@ Required options:
 - `--include-glob GLOB`: include fallback files by glob.
 - `--exclude-dir PATH`: add an excluded directory or path.
 - `--total-only`: print only the final line count.
-- `--top N`: limit directory or grouped output.
+- `--top N`: override the row limit of a grouped profile; requires `--profile`.
 - `--composition`: print the Python composition report instead of the line-count report.
 - `--limit N`: limit the largest modules, classes, functions, and duplicate blocks lists in the composition report.
 - `--snapshot PATH`: also write the composition JSON report to a file.

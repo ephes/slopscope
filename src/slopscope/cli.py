@@ -7,12 +7,14 @@ import contextlib
 import dataclasses
 import errno
 import os
+import shutil
 import stat
 import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Never, TextIO
 
 from slopscope import (
@@ -202,7 +204,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     except BrokenPipeError:
         _discard_failed_display_stream(sys.stdout)
         return _BROKEN_PIPE_STATUS
+    except KeyboardInterrupt:
+        # Re-raise: the interpreter then still ends by SIGINT, which stops calling shell loops.
+        sys.excepthook = _report_interrupt
+        raise
     return status
+
+
+def _report_interrupt(
+    exception_type: type[BaseException],
+    exception: BaseException,
+    traceback: TracebackType | None,
+) -> None:
+    """Replace the traceback of an interruption by one line and any recovery notes."""
+
+    if not issubclass(exception_type, KeyboardInterrupt):
+        sys.__excepthook__(exception_type, exception, traceback)
+        return
+    print("slopscope: interrupted", file=sys.stderr)
+    for note in getattr(exception, "__notes__", ()):
+        print(display_text(f"slopscope: {note}"), file=sys.stderr)
 
 
 def run(
@@ -276,6 +297,10 @@ def _run(
         print("slopscope: --total-only requires --profile", file=err)
         return 2
 
+    if args.top is not None and args.profile is None:
+        print("slopscope: --top requires --profile", file=err)
+        return 2
+
     if args.project is not None and args.profile is not None:
         print("slopscope: --project cannot be combined with --profile", file=err)
         return 2
@@ -316,6 +341,7 @@ def _run(
             report,
             output_format=args.format,
             color=not args.no_color,
+            terminal_width=_terminal_width(out),
         )
     )
     return 0
@@ -483,7 +509,10 @@ def _run_size_limits(
             )
     out.write(
         size_limits_render.render_size_limits_report(
-            rendered, output_format=args.format, color=not args.no_color
+            rendered,
+            output_format=args.format,
+            color=not args.no_color,
+            terminal_width=_terminal_width(out),
         )
     )
     if any(report.failures for report in reports):
@@ -729,6 +758,7 @@ def _run_composition(
                 rendered_report,
                 output_format=args.format,
                 color=not args.no_color,
+                terminal_width=_terminal_width(out),
             )
         )
         if published_snapshot is not None:
@@ -747,6 +777,12 @@ def _run_composition(
         )
         return 2
     return 1 if failed else 0
+
+
+def _terminal_width(stream: TextIO) -> int | None:
+    """Return the columns of an interactive display; files and pipes keep the fixed width."""
+
+    return shutil.get_terminal_size().columns if stream.isatty() else None
 
 
 def _discard_failed_display_stream(stream: TextIO) -> None:
@@ -1114,6 +1150,7 @@ def _run_projects(
             multi_project_report,
             output_format=args.format,
             color=not args.no_color,
+            terminal_width=_terminal_width(out),
         )
     )
     return 0
@@ -1184,6 +1221,7 @@ def _run_profile(
                 report,
                 output_format=args.format,
                 color=not args.no_color,
+                terminal_width=_terminal_width(out),
             )
         )
     return 0
@@ -1248,7 +1286,7 @@ def _build_cloc_report(
 
     raw_file_rows = cloc.parse_file_summary_csv(file_result.stdout, root=path)
     if not raw_file_rows:
-        print("slopscope: cloc returned no usable file rows", file=err)
+        print(display_text(cloc.no_file_rows_message(path)), file=err)
         return 1
     file_rows = _filter_file_rows(raw_file_rows, path=path, slopscope_config=slopscope_config)
     language_rows = _language_rows_from_file_rows(file_rows)

@@ -19,6 +19,8 @@ HARDENED_GIT_CONFIG: tuple[tuple[str, str], ...] = (
     ("safe.bareRepository", "explicit"),
     ("core.fsmonitor", "false"),
     ("log.showSignature", "false"),
+    # cloc reads ``git ls-files`` without ``-z`` and drops every path that Git quotes.
+    ("core.quotePath", "false"),
 )
 
 

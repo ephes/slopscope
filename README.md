@@ -3,7 +3,10 @@
 Colorful repository line-count reports by language, source, tests, and directory, with `cloc` support and a
 pure-Python fallback.
 
-The latest pre-release is `0.4.0a2`. The repository contains the installable Python package,
+The latest tagged pre-release is `0.4.0a2`; the newest version on PyPI is `0.3.0a1`, which lacks some of the options
+and limits described here. Use a source checkout for the current state.
+
+The repository contains the installable Python package,
 `cloc`-backed language summaries and file summaries, internal report data models, a pure-Python fallback for
 physical-line reports, default path classification, rendered reports for language, source/test, area, and directory
 summaries, `[tool.slopscope]` configuration loading from `pyproject.toml`, configured profile execution for YAML
@@ -100,6 +103,8 @@ when stdout decodes successfully. Use a matching UTF-8 locale for UTF-8 filename
 
 Cloc CSV parsing preserves embedded LF, CR, and CRLF sequences, commas, tabs, and boundary whitespace
 in quoted filenames. Stderr diagnostics normalize line endings to LF.
+slopscope asks cloc for the unit separator (`0x1F`) as delimiter, because cloc does not quote filenames and a
+comma in a name would otherwise split the record.
 Malformed cloc records, missing or invalid nonnegative counters, and CSV parser failures
 return exit code 2 with a bounded row/category diagnostic, without publishing partial totals.
 Required CSV headers must be unique (including case/whitespace variants); the language-summary
@@ -120,8 +125,9 @@ entry points, normal reports, and cloc-backed profiles.
 Normal cloc reports use one file-summary invocation: language headlines and `SUM`, source/test,
 area, and directory counts all project the same validated, filtered file rows. The CSV `SUM` counters
 are ignored and recomputed. This is one captured counting generation, not a filesystem snapshot:
-cloc may still observe edits during its own traversal. An empty file capture returns exit code 1
-without a report; filtering a nonempty capture down to zero rows still succeeds.
+cloc may still observe edits during its own traversal. An empty file capture, for example outside a Git
+repository or before the first `git add`, returns exit code 1 without a report or profile total;
+filtering a nonempty capture down to zero rows still succeeds.
 Empty CSV reports and the file report's `SUM` row remain supported by the parser.
 
 Rich is also optional. Human-readable output defaults to `--format rich`, but if Rich is not installed the command
@@ -197,7 +203,9 @@ Windows tree termination remains best-effort.
 Git commands that slopscope starts (`git ls-files`, churn's `git rev-parse` and `git log`) and the cloc
 process (whose own Git calls inherit the environment) run with command-line scope Git settings appended
 through `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` (for Git older than 2.31):
-`safe.bareRepository=explicit`, `core.fsmonitor=false`, and `log.showSignature=false`.
+`safe.bareRepository=explicit`, `core.fsmonitor=false`, `log.showSignature=false`, and `core.quotePath=false`.
+The last one keeps non-ASCII paths readable for cloc, which skips every path that Git quotes. Git still quotes names
+with double quotes, backslashes, or control characters, so the cloc engine leaves those files out.
 A cloned repository can track a directory laid out as a bare repository, for example
 one named by a configured project, and Git would otherwise read that directory's `config` and run its
 fsmonitor command; a directory without such a repository falls back to filesystem discovery as before.
@@ -352,10 +360,14 @@ Deliberately excluded directories remain pruned.
 
 Human-readable output defaults to `--format rich`. Rich is optional: when it is not importable, `slopscope` falls
 back to the plain renderer. Use `--format plain` for deterministic dependency-free text, `--format json` for
-structured output, or `--no-color` to force colorless human-readable output.
+structured output, or `--no-color` to force colorless human-readable output. In a terminal, Rich tables shrink to the
+window, down to 80 columns, and wrap long names. In files and pipes they keep a fixed width.
 
 When the reader of standard output closes early, as in `slopscope --format json | head`, the command ends without a
 traceback and with exit code 141 (`128 + SIGPIPE`). After a published snapshot it exits 2 with a diagnostic instead.
+
+Ctrl-C ends the command with `slopscope: interrupted` instead of a traceback, followed by any recovery notes. The
+process still ends by `SIGINT`.
 
 Human reports and diagnostics display nonprinting characters in repository paths, project/profile
 labels, unit names, and errors as visible escapes: `\n`, `\r`, `\t`, `\xHH`, `\uHHHH`, or
@@ -403,7 +415,7 @@ Profile execution supports:
 - `physical_lines = false` for normal engine semantics: `cloc` code lines when `cloc` is selected or available, and
   Python physical lines when the Python fallback is selected
 - `group_by = "roles/*"` style grouped reports, displayed as `roles/<name>`
-- `top = N` in config, with `--top N` as a CLI override
+- `top = N` in config, with `--top N` as a CLI override; without `--profile`, `--top` is a usage error
 - `--total-only` for one integer plus a newline; without `--profile`, `--total-only` is a usage error
 
 When a profile sets its own language filters or include globs, those profile values are used for that profile.

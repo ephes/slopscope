@@ -22,6 +22,7 @@ from slopscope.report import (
 )
 
 OutputFormat = Literal["rich", "plain", "json"]
+_MIN_RICH_WIDTH = 80
 RenderableReport = RepositoryReport | ProfileTotalReport | GroupedProfileReport | MultiProjectReport
 
 
@@ -34,6 +35,7 @@ def render_report(
     *,
     output_format: OutputFormat,
     color: bool = True,
+    terminal_width: int | None = None,
 ) -> str:
     """Render a repository or profile report in the selected output format."""
 
@@ -41,7 +43,7 @@ def render_report(
         return render_json(report)
     if output_format == "plain":
         return render_plain(report)
-    return render_rich(report, color=color)
+    return render_rich(report, color=color, terminal_width=terminal_width)
 
 
 def render_plain(report: RenderableReport) -> str:
@@ -134,7 +136,9 @@ def _repository_report_to_dict(report: RepositoryReport) -> dict[str, Any]:
     }
 
 
-def render_rich(report: RenderableReport, *, color: bool = True) -> str:
+def render_rich(
+    report: RenderableReport, *, color: bool = True, terminal_width: int | None = None
+) -> str:
     """Render with Rich when available, otherwise fall back to plain text."""
 
     if not color:
@@ -150,7 +154,7 @@ def render_rich(report: RenderableReport, *, color: bool = True) -> str:
         file=buffer,
         force_terminal=True,
         color_system="standard",
-        width=100,
+        width=_rich_width(100, terminal_width),
         legacy_windows=False,
         markup=False,
         emoji=False,
@@ -426,6 +430,14 @@ def _top_label(top: int | None) -> str:
     return str(top)
 
 
+def _rich_width(default: int, terminal_width: int | None) -> int:
+    """Fit tables into a narrower terminal, but keep enough room for the number columns."""
+
+    if terminal_width is None:
+        return default
+    return max(_MIN_RICH_WIDTH, min(default, terminal_width))
+
+
 def _load_rich() -> tuple[Any, Any, Any] | None:
     try:
         console_module = importlib.import_module("rich.console")
@@ -490,7 +502,7 @@ def _print_rich_project_snapshot(
     rows: tuple[ProjectSnapshotRow, ...],
 ) -> None:
     table = table_class(title="Project Snapshot", title_style="bold blue")
-    table.add_column("Project", style="cyan")
+    table.add_column("Project", style="cyan", overflow="fold")
     table.add_column("Files", justify="right", style="magenta")
     table.add_column("Code", justify="right", style="green")
     table.add_column("Source", justify="right", style="green")
@@ -520,9 +532,9 @@ def _print_rich_skipped_projects(
     rows: tuple[SkippedProject, ...],
 ) -> None:
     table = table_class(title="Skipped Projects", title_style="bold blue")
-    table.add_column("Project", style="cyan")
+    table.add_column("Project", style="cyan", overflow="fold")
     table.add_column("Reason")
-    table.add_column("Path")
+    table.add_column("Path", overflow="fold")
 
     for row in rows:
         table.add_row(display_text(row.name), display_text(row.reason), display_text(row.path))
@@ -564,7 +576,7 @@ def _print_rich_named_rows(
     rows: tuple[AreaRow, ...] | tuple[DirectoryRow, ...],
 ) -> None:
     table = table_class(title=title, title_style="bold blue")
-    table.add_column(name_column, style="cyan")
+    table.add_column(name_column, style="cyan", overflow="fold")
     table.add_column("Files", justify="right", style="magenta")
     table.add_column("Code", justify="right", style="green")
 
@@ -583,7 +595,7 @@ def _print_rich_grouped_rows(
     rows: tuple[GroupedRow, ...],
 ) -> None:
     table = table_class(title="Grouped Lines", title_style="bold blue")
-    table.add_column("Group", style="cyan")
+    table.add_column("Group", style="cyan", overflow="fold")
     table.add_column("Files", justify="right", style="magenta")
     table.add_column("Code", justify="right", style="green")
 

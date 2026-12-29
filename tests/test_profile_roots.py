@@ -36,7 +36,13 @@ def test_cloc_root_is_one_absolute_operand(
     result = run(name, executable=str(executable))
     args = json.loads(result.stdout)
     assert args[0] == str(tmp_path / name)
-    assert args[1:] == ["--vcs=git", *(["--by-file"] if by_file else []), "--csv", "--quiet"]
+    assert args[1:] == [
+        "--vcs=git",
+        *(["--by-file"] if by_file else []),
+        "--csv",
+        "--csv-delimiter=\x1f",
+        "--quiet",
+    ]
     assert result.returncode == 7
     assert result.stderr == "synthetic diagnostic\n"
 

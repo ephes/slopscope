@@ -7,6 +7,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import unicodedata
 from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
@@ -104,13 +105,15 @@ def test_hardened_env_appends_after_existing_command_line_config() -> None:
         "safe.bareRepository": "explicit",
         "core.fsmonitor": "false",
         "log.showSignature": "false",
+        "core.quotePath": "false",
     }
     assert env["GIT_NO_LAZY_FETCH"] == "1"
     assert env["GIT_ALLOW_PROTOCOL"] == ""
     assert base["GIT_ALLOW_PROTOCOL"] == "file:ssh"
     assert env["PATH"] == "/bin"
     assert env["GIT_CONFIG_PARAMETERS"] == (
-        "'safe.bareRepository=explicit' 'core.fsmonitor=false' 'log.showSignature=false'"
+        "'safe.bareRepository=explicit' 'core.fsmonitor=false' 'log.showSignature=false' "
+        "'core.quotePath=false'"
     )
 
 
@@ -120,14 +123,14 @@ def test_hardened_env_appends_after_existing_parameters() -> None:
     env = _git_env.hardened_git_env(base)
 
     assert env["GIT_CONFIG_PARAMETERS"].startswith("'core.fsmonitor=true' 'safe.bareRepository")
-    assert env["GIT_CONFIG_PARAMETERS"].endswith("'log.showSignature=false'")
+    assert env["GIT_CONFIG_PARAMETERS"].endswith("'core.quotePath=false'")
 
 
 @pytest.mark.parametrize("count", ["", "x", "-2"])
 def test_hardened_env_replaces_a_count_git_would_reject(count: str) -> None:
     env = _git_env.hardened_git_env({"GIT_CONFIG_COUNT": count})
 
-    assert env["GIT_CONFIG_COUNT"] == "3"
+    assert env["GIT_CONFIG_COUNT"] == "4"
     assert env["GIT_CONFIG_KEY_0"] == "safe.bareRepository"
 
 
@@ -329,3 +332,21 @@ def test_cloc_engine_does_not_run_embedded_bare_repository_fsmonitor(tmp_path: P
     )
 
     assert not marker.exists()
+
+
+@posix_git
+def test_git_lists_non_ascii_paths_unquoted_for_cloc(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "core.quotePath", "true")
+    (tmp_path / "größe.py").write_text("x = 1\n", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+
+    listing = subprocess.run(
+        ["git", "-C", str(tmp_path), "ls-files"],
+        env=_git_env.hardened_git_env(),
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8")
+
+    assert not listing.startswith('"')
+    assert unicodedata.normalize("NFC", listing) == "größe.py\n"

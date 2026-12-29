@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import csv
 import io
+import shutil
+import subprocess
+import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -35,6 +38,7 @@ def test_build_language_summary_command() -> None:
         str(Path(".").resolve()),
         "--vcs=git",
         "--csv",
+        "--csv-delimiter=\x1f",
         "--quiet",
     ]
 
@@ -46,6 +50,7 @@ def test_build_file_summary_command() -> None:
         "--vcs=git",
         "--by-file",
         "--csv",
+        "--csv-delimiter=\x1f",
         "--quiet",
     ]
 
@@ -57,6 +62,7 @@ def test_build_file_summary_command_accepts_custom_executable() -> None:
         "--vcs=git",
         "--by-file",
         "--csv",
+        "--csv-delimiter=\x1f",
         "--quiet",
     ]
 
@@ -74,7 +80,7 @@ def test_run_file_summary_uses_file_summary_command(monkeypatch: pytest.MonkeyPa
 
     assert result == cloc.ClocResult(returncode=0, stdout="", stderr="")
     assert calls == [
-        ["custom-cloc", str(Path("src").resolve()), "--vcs=git", "--by-file", "--csv", "--quiet"],
+        cloc.build_file_summary_command("src", executable="custom-cloc"),
     ]
 
 
@@ -248,3 +254,31 @@ def test_csv_record_budget_precedes_domain_conversion(
     with pytest.raises(cloc.ClocParseError, match="row limit"):
         parse(header + rows + "Python,excess,0,0,1\n" * 100)
     assert admitted == 3
+
+
+def test_file_summary_keeps_commas_in_file_names() -> None:
+    output = (
+        'language\x1ffilename\x1fblank\x1fcomment\x1fcode\x1f"cloc, v 2.12"\n'
+        "Markdown\x1fdocs/Foo, Bar.md\x1f1\x1f0\x1f2\n"
+        "SUM\x1f\x1f1\x1f0\x1f2\n"
+    )
+
+    assert cloc.parse_file_summary_csv(output) == [FileRow("Markdown", "docs/Foo, Bar.md", 1, 0, 2)]
+
+
+@pytest.mark.skipif(
+    shutil.which("cloc") is None or shutil.which("git") is None, reason="needs cloc and git"
+)
+def test_real_cloc_counts_files_with_non_ascii_and_comma_names(tmp_path: Path) -> None:
+    names = {"src/größe/übersicht.py", "src/日本語.py", "docs/Foo, Bar.md", "src/plain.py"}
+    for name in names:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {name}\nx = 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+
+    result = cloc.run_file_summary(tmp_path)
+    rows = cloc.parse_file_summary_csv(result.stdout, root=tmp_path)
+
+    assert {unicodedata.normalize("NFC", row.path) for row in rows} == names

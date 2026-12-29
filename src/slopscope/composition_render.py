@@ -8,7 +8,7 @@ from typing import Any
 
 from slopscope._display import display_text
 from slopscope.composition_baseline import changed_metrics
-from slopscope.render import OutputFormat, _load_rich, _percent
+from slopscope.render import OutputFormat, _load_rich, _percent, _rich_width
 from slopscope.report import (
     COMPOSITION_CATEGORIES,
     COMPOSITION_CONSTRUCTS,
@@ -38,6 +38,7 @@ def render_composition_report(
     *,
     output_format: OutputFormat,
     color: bool = True,
+    terminal_width: int | None = None,
 ) -> str:
     """Render a composition report in the selected output format."""
 
@@ -45,7 +46,7 @@ def render_composition_report(
         return render_composition_json(report)
     if output_format == "plain":
         return render_composition_plain(report)
-    return render_composition_rich(report, color=color)
+    return render_composition_rich(report, color=color, terminal_width=terminal_width)
 
 
 def render_composition_json(report: RenderableCompositionReport) -> str:
@@ -123,7 +124,9 @@ def render_composition_plain(report: RenderableCompositionReport) -> str:
     return "\n".join(lines)
 
 
-def render_composition_rich(report: RenderableCompositionReport, *, color: bool = True) -> str:
+def render_composition_rich(
+    report: RenderableCompositionReport, *, color: bool = True, terminal_width: int | None = None
+) -> str:
     """Render with Rich when available, otherwise fall back to plain text."""
 
     if not color:
@@ -139,7 +142,7 @@ def render_composition_rich(report: RenderableCompositionReport, *, color: bool 
         file=buffer,
         force_terminal=True,
         color_system="standard",
-        width=120,
+        width=_rich_width(120, terminal_width),
         legacy_windows=False,
         # Repository labels and diagnostics are literal; styles are supplied explicitly.
         markup=False,
@@ -712,7 +715,7 @@ def _print_rich_report(
     if report.failures:
         console.print()
         table = table_class(title="Failures", title_style="bold red")
-        table.add_column("Path", style="cyan")
+        table.add_column("Path", style="cyan", overflow="fold")
         table.add_column("Error")
         for failure in report.failures:
             table.add_row(display_text(failure.path), display_text(failure.error))
@@ -823,7 +826,7 @@ def _print_rich_statements(
     rows: tuple[CompositionAggregate, ...],
 ) -> None:
     table = table_class(title=title, title_style="bold blue")
-    table.add_column(name_column, style="cyan")
+    table.add_column(name_column, style="cyan", overflow="fold")
     table.add_column("Files", justify="right", style="magenta")
     table.add_column("Physical", justify="right", style="green")
     table.add_column("Code", justify="right", style="green")
@@ -854,7 +857,7 @@ def _print_rich_modules(
     rows: tuple[CompositionFileRow, ...],
 ) -> None:
     table = table_class(title="Largest Modules (code lines)", title_style="bold blue")
-    table.add_column("Module", style="cyan")
+    table.add_column("Module", style="cyan", overflow="fold")
     table.add_column("Kind")
     table.add_column("Code", justify="right", style="green")
     table.add_column("Physical", justify="right", style="green")
@@ -878,7 +881,7 @@ def _print_rich_classes(
     rows: tuple[CompositionClassRow, ...],
 ) -> None:
     table = table_class(title="Largest Classes (span lines)", title_style="bold blue")
-    table.add_column("Class", style="cyan")
+    table.add_column("Class", style="cyan", overflow="fold")
     table.add_column("Line", justify="right", style="dim")
     table.add_column("Kind")
     table.add_column("Lines", justify="right", style="green")
@@ -902,7 +905,7 @@ def _print_rich_functions(
     rows: tuple[CompositionFunctionRow, ...],
 ) -> None:
     table = table_class(title="Largest Functions (span lines)", title_style="bold blue")
-    table.add_column("Function", style="cyan")
+    table.add_column("Function", style="cyan", overflow="fold")
     table.add_column("Line", justify="right", style="dim")
     table.add_column("Kind")
     table.add_column("Lines", justify="right", style="green")
@@ -965,7 +968,7 @@ def _print_rich_duplication(console: Any, table_class: Any, report: CompositionR
     blocks.add_column("Lines", justify="right", style="green")
     blocks.add_column("Tokens", justify="right")
     blocks.add_column("Copies", justify="right", style="magenta")
-    blocks.add_column("Locations", style="cyan")
+    blocks.add_column("Locations", style="cyan", overflow="fold")
     if not report.duplicates:
         blocks.add_row("", "", "", "(no duplicate blocks)")
     for block in report.duplicates:
@@ -984,7 +987,7 @@ def _print_rich_project_snapshot(
     report: MultiProjectCompositionReport,
 ) -> None:
     table = table_class(title="Project Snapshot", title_style="bold blue")
-    table.add_column("Project", style="cyan")
+    table.add_column("Project", style="cyan", overflow="fold")
     table.add_column("Files", justify="right", style="magenta")
     table.add_column("Physical", justify="right", style="green")
     table.add_column("Code", justify="right", style="green")
@@ -1013,9 +1016,9 @@ def _print_rich_skipped_projects(
     rows: tuple[SkippedProject, ...],
 ) -> None:
     table = table_class(title="Skipped Projects", title_style="bold blue")
-    table.add_column("Project", style="cyan")
+    table.add_column("Project", style="cyan", overflow="fold")
     table.add_column("Reason")
-    table.add_column("Path")
+    table.add_column("Path", overflow="fold")
     for row in rows:
         table.add_row(display_text(row.name), display_text(row.reason), display_text(row.path))
     console.print(table)

@@ -8,6 +8,19 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Count files with non-ASCII paths with the cloc engine. Git quoted names such as `größe.py`, and cloc then skipped
+  them silently, so reports and profiles were too low. Totals of repositories with such paths can grow.
+  A tracked name that is not valid in the locale encoding can now end the cloc engine with exit code 2 instead of being
+  skipped; the message points to `--engine python`.
+- Accept commas in filenames with the cloc engine. One such file, for example `Foo, Bar.md`, refused the whole report.
+- Explain an empty cloc result: only files tracked by Git are counted, and `--engine python` works outside a Git
+  repository. A cloc-backed profile now fails with exit code 1 in that case instead of printing a total of `0`.
+- End an interrupted command (Ctrl-C) with `slopscope: interrupted` instead of a traceback. The process still ends by
+  `SIGINT`, and notes about retained recovery backups are printed.
+- Refuse `--top` without `--profile` with exit code 2 instead of ignoring it.
+- Fit Rich tables into the terminal window, down to 80 columns, and wrap long paths and names instead of cutting off
+  their end. Output to files and pipes keeps its fixed width.
+- Correct the README on which version is available from PyPI.
 - Let a `**` segment in `include_globs` span zero or more directories. A pattern such as `src/**/*.py` silently
   left out files directly under `src/`; reports, profiles, composition, churn, and size-limits that use such a
   pattern now include them, so their counts can grow. Like `*` patterns, a relative `**` pattern can match below
