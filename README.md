@@ -42,13 +42,13 @@ reusable Python CLI that can be added as a development dependency.
   duplicate detection, the largest modules, classes, and functions, JSON snapshots with baseline comparison, and
   opt-in monthly churn from Git history. Standard library `ast` and `tokenize` only, configurable through
   `[tool.slopscope.composition]`.
+- Local composition trends. Run `slopscope --composition --record-history ../metrics-history`
+  from a repository each time you want to keep a measurement. Later, use
+  `slopscope --history ../metrics-history` to see totals and changes across runs.
+  See [Composition history](docs/composition.md#local-composition-history).
 - Size-limits check (`--size-limits`): functions, methods, and classes over a span limit and test files over a
   code-line limit must be recorded in a JSON allowlist, where they may shrink but not grow. Report, strict, seed, and
   update modes, configurable through `[tool.slopscope.size_limits]`.
-
-## Planned Features
-
-- Persistent metrics and trend storage beyond single JSON snapshots.
 
 ## Installation
 

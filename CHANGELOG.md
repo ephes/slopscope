@@ -8,6 +8,8 @@ any CLI, configuration, output, migration, or publishing compatibility details.
 
 ## Unreleased
 
+- Save complete composition measurements with `--composition --record-history DIR` and inspect
+  their timeline with `--history DIR`. Changes are shown only between comparable measurements.
 - Keep size-limits allowlist entries for tracked files outside a sparse checkout. `--update-allowlist` dropped them as
   missing, so a later full checkout reported unchanged units as new over their limit. The report now lists them as
   out of scope with the reason `source path is not checked out`. Deleted files still become stale.

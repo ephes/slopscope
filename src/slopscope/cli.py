@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import dataclasses
 import errno
+import json
 import os
 import shutil
 import stat
@@ -25,6 +26,7 @@ from slopscope import (
     composition_baseline,
     composition_churn,
     composition_duplication,
+    composition_history,
     composition_render,
     composition_semantics,
     fallback,
@@ -63,6 +65,7 @@ _SIZE_LIMITS_CONFLICTS = (
     ("top", "--top"),
     ("limit", "--limit"),
     ("snapshot", "--snapshot"),
+    ("record_history", "--record-history"),
     ("baseline", "--baseline"),
     ("churn", "--churn"),
 )
@@ -145,13 +148,22 @@ def build_parser() -> argparse.ArgumentParser:
         type=_positive_int,
         help=(
             "Rows in the composition report's largest modules, classes, and functions lists "
-            f"(default: {composition.DEFAULT_LIMIT})."
+            f"(default: {composition.DEFAULT_LIMIT}), or recent captures with --history "
+            "(default: 20)."
         ),
     )
     parser.add_argument(
         "--snapshot",
         metavar="PATH",
         help="Also write the composition report as JSON to PATH.",
+    )
+    parser.add_argument(
+        "--history", metavar="DIR", help="Show the latest saved composition runs (default: 20)."
+    )
+    parser.add_argument(
+        "--record-history",
+        metavar="DIR",
+        help="Save a compact measurement of a complete single-root composition run in DIR.",
     )
     parser.add_argument(
         "--baseline",
@@ -256,9 +268,33 @@ def _run(
     err = stderr if stderr is not None else sys.stderr
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.history is not None:
+        allowed = {"history", "limit", "format", "no_color"}
+        for name, value in vars(args).items():
+            if name not in allowed and value != parser.get_default(name):
+                parser.error(f"--history cannot be combined with {name.replace('_', '-')}")
+        try:
+            rows = composition_history.timeline(Path(args.history), args.limit or 20)
+        except (ValueError, OSError) as exc:
+            print(display_text(f"slopscope: could not read composition history: {exc}"), file=err)
+            return 2
+        if args.format == "json":
+            print(json.dumps(rows, allow_nan=False), file=out)
+        else:
+            print(composition_history.render_timeline(rows), file=out)
+        return 0
     _validate_size_limits_options(parser, args)
     _validate_composition_options(parser, args)
     selected_path = Path(args.path)
+    if args.record_history is not None:
+        try:
+            selected_path = selected_path.resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            print(
+                display_text(f"slopscope: could not resolve repository {selected_path}: {exc}"),
+                file=err,
+            )
+            return 2
     if args.project is None and not selected_path.is_dir():
         print(
             display_text(f"slopscope: repository root is not a directory: {selected_path}"),
@@ -355,12 +391,15 @@ def _validate_composition_options(
         for value, flag in (
             (args.limit, "--limit"),
             (args.snapshot, "--snapshot"),
+            (args.record_history, "--record-history"),
             (args.baseline, "--baseline"),
             (args.churn or None, "--churn"),
         ):
             if value is not None:
                 parser.error(f"{flag} requires --composition")
         return
+    if args.record_history is not None and args.project is not None:
+        parser.error("--record-history requires a single repository path without --project")
     for attribute, flag in _COMPOSITION_CONFLICTS:
         value = getattr(args, attribute)
         if value is not None and value is not False:
@@ -624,6 +663,13 @@ def _run_composition(
             else config_module.find_default_config_path(path)
         )
         try:
+            if args.record_history is not None:
+                history_dir = Path(args.record_history).resolve()
+                destination = snapshot_path.parent.resolve() / snapshot_path.name
+                if destination == history_dir or (
+                    destination.parent == history_dir and destination.match("slopscope-*.json")
+                ):
+                    raise OSError("snapshot destination is reserved for composition history")
             snapshot_destination = _validate_snapshot_inputs(
                 snapshot_path,
                 roots,
@@ -656,7 +702,11 @@ def _run_composition(
                 file=err,
             )
         failed = bool(report.failures)
-        rendered_report = report
+        rendered_report = (
+            dataclasses.replace(report, path=Path(args.path))
+            if args.record_history is not None
+            else report
+        )
     else:
         for skipped_project in skipped_projects:
             print(
@@ -731,7 +781,7 @@ def _run_composition(
             skipped_projects=skipped_projects,
         )
 
-    published_snapshot = None
+    published = []
     if snapshot_destination is not None and not failed:
         snapshot_path = Path(args.snapshot)
         try:
@@ -750,7 +800,22 @@ def _run_composition(
             )
             return 2
 
-        published_snapshot = snapshot_path
+        published.append(f"snapshot {snapshot_path} published")
+
+    if (
+        args.record_history is not None
+        and not failed
+        and isinstance(rendered_report, CompositionReport)
+    ):
+        try:
+            record = composition_history.record_run(
+                Path(args.record_history), rendered_report, root=path
+            )
+        except (ValueError, OSError) as exc:
+            detail = "; ".join([*published, f"could not record composition history: {exc}"])
+            print(display_text(f"slopscope: {detail}"), file=err)
+            return 2
+        published.append(f"history record {record} published")
 
     try:
         out.write(
@@ -761,17 +826,16 @@ def _run_composition(
                 terminal_width=_terminal_width(out),
             )
         )
-        if published_snapshot is not None:
+        if published:
             out.flush()
     except Exception as exc:
-        if published_snapshot is None:
+        if not published:
             raise
         if isinstance(exc, OSError):
             _discard_failed_display_stream(out)
         print(
             display_text(
-                f"slopscope: snapshot {published_snapshot} published; "
-                f"could not display composition report: {exc}"
+                f"slopscope: {'; '.join(published)}; could not display composition report: {exc}"
             ),
             file=err,
         )

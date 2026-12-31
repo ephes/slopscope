@@ -29,7 +29,8 @@ the default report, profiles, or any existing JSON shape. `count-lines-of-code -
 - `--snapshot PATH` also writes the JSON report to `PATH`, whatever `--format` is.
 - `--baseline PATH` compares the report with an earlier snapshot. See [Snapshots And Baselines](#snapshots-and-baselines).
 - `--churn` adds monthly churn from Git history. See [Monthly Churn](#monthly-churn).
-- `--limit`, `--snapshot`, `--baseline`, and `--churn` are usage errors without `--composition`.
+- `--record-history DIR` saves a compact measurement for a single repository.
+- `--history DIR` reads saved measurements. In this mode `--limit N` selects the most recent N captures.
 - `[tool.slopscope.composition]` sets defaults. See [Configuration](#configuration).
 - `PATH`, `--config PATH`, `--project NAME` (repeatable, or `all`), `--format rich|plain|json`, and `--no-color` work
   as they do for the default report.
@@ -521,6 +522,37 @@ With `--project`, the top level has `report_type: "composition_projects"`, `sche
 `projects`
 array whose items contain `name`, `path`, and a full `report` object as above, and `skipped_projects` for missing
 optional projects.
+
+## Local Composition History
+
+From the repository root, run the first command whenever you want to keep a measurement,
+for example before and after a refactor. Use the same history directory on each run.
+
+```bash
+slopscope --composition --record-history ../metrics-history
+slopscope --history ../metrics-history
+slopscope --history ../metrics-history --limit 5 --format json
+```
+
+Capture creates the directory on first use and adds one small JSON file per complete run.
+An incomplete scan leaves earlier captures intact and adds no point. For a workspace with
+several projects, pass one repository path per capture and give each its own history directory.
+Keep the directory private if repository paths or settings are sensitive. The filesystem must
+support hard links. To prune old runs, remove their record files.
+
+Inspection reads the saved records and shows the latest 20 by UTC capture time, oldest first.
+Each row shows file, physical line, code line, statement, continuation line, and duplicated
+line counts. A signed number in parentheses is the change since the previous displayed row.
+The first row shows totals only. A comparison gap identifies a change in repository path,
+composition schema, analyzer, detectors, or counting settings. That row starts a new comparison
+with its own totals. In JSON, `delta` is null on the first row and at a gap, `changed_context`
+names the differences, and `kinds` contains the breakdown by file kind.
+
+Inspection scans the entire directory even with a small display limit. An invalid
+`slopscope-*.json` record stops the read with a diagnostic. Use a dedicated directory.
+When combining capture with `--snapshot`, save the full snapshot outside that directory
+or choose a filename that does not match the record pattern.
+For per-file detail or comparison against a specific reference run, use a snapshot.
 
 ## Snapshots And Baselines
 
