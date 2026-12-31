@@ -3,13 +3,15 @@ from __future__ import annotations
 import importlib
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from slopscope import cli, composition, composition_render
-from slopscope.report import COMPOSITION_CATEGORIES
+from slopscope import cli, composition, composition_history, composition_render
+from slopscope.report import COMPOSITION_CATEGORIES, CompositionReport
 
 
 def write(root: Path, relative_path: str, text: str) -> None:
@@ -36,6 +38,79 @@ def run_cli(argv: list[str]) -> tuple[int, str, str]:
     stderr = io.StringIO()
     exit_code = cli.run(argv, stdout=stdout, stderr=stderr)
     return exit_code, stdout.getvalue(), stderr.getvalue()
+
+
+def test_history_keeps_measured_root_when_relative_path_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    for parent in (first, second):
+        (parent / "repo").mkdir(parents=True)
+    history = str(tmp_path / "history")
+    capture = ["--composition", "--record-history", history, "--format", "json", "repo"]
+    monkeypatch.chdir(first)
+    publish = composition_history.record_run
+
+    def redirect_and_publish(directory: Path, report: CompositionReport, *, root: Path) -> Path:
+        monkeypatch.chdir(second)
+        return publish(directory, report, root=root)
+
+    monkeypatch.setattr(composition_history, "record_run", redirect_and_publish)
+    for _ in range(2):
+        status, report, errors = run_cli(capture)
+        assert status == 0, errors
+        assert json.loads(report)["path"] == "repo"
+    status, timeline, errors = run_cli(["--history", history, "--format", "json"])
+    assert status == 0, errors
+    earlier, later = json.loads(timeline)
+    assert [earlier["root"], later["root"]] == [
+        str((p / "repo").resolve()) for p in (first, second)
+    ]
+    assert later["changed_context"] == ["root"]
+    assert later["delta"] is None
+
+
+def test_history_tracks_source_edits_and_preserves_last_complete_run(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    history = str(tmp_path / "history")
+    capture = ["--composition", "--record-history", history, "--format", "json", str(repo)]
+    inspect = ["--history", history, "--format", "json"]
+    assert run_cli(capture)[0] == 0
+    status, empty_run, errors = run_cli(inspect)
+    assert status == 0, errors
+    totals = []
+    for source in ("value = 1\n", "value = 1\nresult = value + 2\n"):
+        write(repo, "app.py", source)
+        subprocess.run(["git", "add", "app.py"], cwd=repo, check=True)
+        status, output, errors = run_cli(capture)
+        if not hasattr(os, "O_NOFOLLOW"):
+            assert status == 1, errors or output
+            assert "safe source opening is unavailable" in output
+            assert run_cli(inspect) == (0, empty_run, "")
+            return
+        assert status == 0, errors or output
+        totals.append(json.loads(output)["total"])
+
+    status, saved, errors = run_cli(inspect)
+    assert status == 0, errors
+    empty, first, second = json.loads(saved)
+    assert empty["total"]["files"] == 0
+    assert empty["delta"] is None
+    assert first["total"]["files"] == second["total"]["files"] == 1
+    assert first["delta"]["files"] == 1
+    assert second["delta"]["code"] == 1
+    for name, change in second["delta"].items():
+        assert first["total"][name] == totals[0][name]
+        assert second["total"][name] == totals[1][name]
+        assert change == totals[1][name] - totals[0][name]
+
+    write(repo, "app.py", "def broken(:\n")
+    status, output, errors = run_cli(capture)
+    assert status == 1, errors or output
+    assert "syntax error" in output
+    assert run_cli(inspect) == (0, saved, "")
 
 
 def test_composition_json_has_distinct_stable_shape(tmp_path: Path) -> None:

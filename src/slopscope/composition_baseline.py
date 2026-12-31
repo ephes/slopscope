@@ -51,7 +51,7 @@ _KIND_SUBTOTAL_METRICS = ("files", "physical", "code")
 
 # Settings that only change what is listed, not what is counted.
 # The admission ceiling also leaves counts unchanged for complete reports.
-_PRESENTATION_SETTINGS = frozenset(
+PRESENTATION_SETTINGS = frozenset(
     {
         "language",
         "limit",
@@ -344,7 +344,7 @@ def compare(
     baseline_settings = baseline.get("settings")
     baseline_settings = baseline_settings if isinstance(baseline_settings, dict) else {}
     for name, value in report.settings.as_mapping().items():
-        if name in _PRESENTATION_SETTINGS:
+        if name in PRESENTATION_SETTINGS:
             continue
         if baseline_settings.get(name) != value:
             warnings.append(
@@ -417,9 +417,10 @@ def missing_baseline(
     )
 
 
-def _current_values(aggregate: CompositionAggregate) -> dict[str, int]:
+def headline_values(aggregate: CompositionAggregate) -> dict[str, int]:
+    """Return the composition counters shown in headline comparisons."""
     counts = aggregate.counts
-    values = {
+    return {
         "files": aggregate.files,
         "physical": counts.physical,
         "code": counts.code,
@@ -427,6 +428,11 @@ def _current_values(aggregate: CompositionAggregate) -> dict[str, int]:
         "continuation_lines": counts.continuation_lines,
         "duplicated_lines": counts.duplicated_lines,
     }
+
+
+def _current_values(aggregate: CompositionAggregate) -> dict[str, int]:
+    counts = aggregate.counts
+    values = headline_values(aggregate)
     for group, mapping in (
         ("categories", counts.as_mapping()),
         ("tags", counts.tag_mapping()),
